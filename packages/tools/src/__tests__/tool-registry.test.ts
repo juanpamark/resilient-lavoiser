@@ -15,9 +15,10 @@ describe('ToolRegistry', () => {
     expect(registry.has('transfer_to_human')).toBe(true);
     expect(registry.has('check_availability')).toBe(true);
     expect(registry.has('book_appointment')).toBe(true);
+    expect(registry.has('search_knowledge')).toBe(true);
 
     const tools = registry.list();
-    expect(tools.length).toBe(8);
+    expect(tools.length).toBe(9);
   });
 
   it('should export valid JSON Schema declarations for enabled tools', () => {

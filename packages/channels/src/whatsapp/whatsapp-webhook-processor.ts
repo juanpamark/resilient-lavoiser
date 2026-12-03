@@ -2,6 +2,7 @@ import type {
   WhatsAppWebhookPayload,
   WhatsAppIncomingMessage,
   WhatsAppContact,
+  WhatsAppMessageEcho,
 } from './types.js';
 import { WhatsAppSignatureValidator } from './signature-validator.js';
 import type { TenantChannelRouter, ChannelConnectionInfo } from './tenant-channel-router.js';
@@ -10,9 +11,17 @@ import type {
   SlidingWindowRateLimiter,
   TokenQuotaManager,
   AuditLogger,
+  ContentType,
 } from '@platform/core';
 import { PromptInjectionGuard } from '@platform/ai';
 import type { WhatsAppClient } from './whatsapp-client.js';
+
+export interface IncomingMediaAttachment {
+  type: 'audio' | 'image' | 'document';
+  mediaId: string;
+  mimeType?: string;
+  caption?: string;
+}
 
 export interface AIResponderContext {
   businessId: string;
@@ -20,6 +29,7 @@ export interface AIResponderContext {
   customerPhone: string;
   customerName?: string;
   userMessageText: string;
+  media?: IncomingMediaAttachment;
   channelConnection: ChannelConnectionInfo;
 }
 
@@ -28,6 +38,7 @@ export type AIResponderFn = (context: AIResponderContext) => Promise<{
   toolCallsExecuted?: string[];
   inputTokens?: number;
   outputTokens?: number;
+  modelUsed?: string;
 }>;
 
 export interface CustomerResolverFn {
@@ -64,6 +75,7 @@ export interface ProcessWebhookResult {
   action:
     | 'processed_ai_reply'
     | 'silenced_human_active'
+    | 'coexistence_human_echo'
     | 'duplicate_ignored'
     | 'no_messages'
     | 'unauthorized'
@@ -84,7 +96,8 @@ export class WhatsAppWebhookProcessor {
   constructor(private deps: WebhookProcessorDependencies) {}
 
   /**
-   * Processes an incoming WhatsApp Cloud API webhook request end-to-end
+   * Processes an incoming WhatsApp Cloud API webhook request end-to-end,
+   * including Meta Coexistence (`smb_message_echoes`) and multimodal payloads.
    */
   async process(input: ProcessWebhookInput): Promise<ProcessWebhookResult> {
     // 1. Signature Verification
@@ -127,12 +140,97 @@ export class WhatsAppWebhookProcessor {
       };
     }
 
-    // Extract first change value
-    const entry = payload.entry?.[0];
-    const change = entry?.changes?.[0];
-    const value = change?.value;
+    // Iterate across all entries and changes to find actionable messages or coexistence echoes
+    let matchedEcho: { phoneNumberId: string; echo: WhatsAppMessageEcho } | null = null;
+    let matchedIncoming: {
+      phoneNumberId: string;
+      message: WhatsAppIncomingMessage;
+      contacts: WhatsAppContact[];
+    } | null = null;
 
-    if (!value || !value.metadata) {
+    for (const entry of payload.entry || []) {
+      for (const change of entry.changes || []) {
+        const value = change?.value;
+        const phoneNumberId = value?.metadata?.phone_number_id;
+        if (!value || !phoneNumberId) continue;
+
+        if (
+          (change.field === 'smb_message_echoes' || Array.isArray(value.message_echoes)) &&
+          value.message_echoes &&
+          value.message_echoes.length > 0
+        ) {
+          matchedEcho = { phoneNumberId, echo: value.message_echoes[0]! };
+          break;
+        }
+
+        if (value.messages && value.messages.length > 0) {
+          matchedIncoming = {
+            phoneNumberId,
+            message: value.messages[0]!,
+            contacts: value.contacts || [],
+          };
+          break;
+        }
+      }
+      if (matchedEcho || matchedIncoming) break;
+    }
+
+    // 2.1 Handle Meta WhatsApp Coexistence (`smb_message_echoes`)
+    if (matchedEcho) {
+      const { phoneNumberId, echo } = matchedEcho;
+      const channelConnection = await this.deps.router.resolveByPhoneNumberId(phoneNumberId);
+      if (!channelConnection) {
+        return {
+          success: false,
+          statusCode: 404,
+          action: 'tenant_not_found',
+          error: `No active channel connection found for phone_number_id: ${phoneNumberId}`,
+        };
+      }
+
+      const businessId = channelConnection.businessId;
+      const customerPhone = echo.to;
+      const customer = await this.deps.resolveCustomer({
+        businessId,
+        phone: customerPhone,
+      });
+
+      const agentId = this.deps.defaultAgentId || 'default-agent-id';
+      const conversation = await this.deps.conversationService.getOrCreateConversation(
+        businessId,
+        customer.id,
+        agentId,
+        'whatsapp'
+      );
+
+      // Automatically transition to human_active when owner replies from WhatsApp Business App
+      if (conversation.status !== 'human_active') {
+        await this.deps.conversationService.transitionState(conversation.id, {
+          type: 'OPERATOR_ASSIGNED',
+          operatorId: 'whatsapp-business-app',
+        });
+      }
+
+      const echoText = echo.text?.body || `[Mensaje enviado desde WhatsApp Business App: ${echo.type}]`;
+      await this.deps.conversationService.processHumanAgentResponse({
+        businessId,
+        conversationId: conversation.id,
+        content: echoText,
+        operatorId: 'whatsapp-business-app',
+      });
+
+      return {
+        success: true,
+        statusCode: 200,
+        action: 'coexistence_human_echo',
+        businessId,
+        conversationId: conversation.id,
+        incomingMessageId: echo.id,
+        customerPhone,
+      };
+    }
+
+    if (!matchedIncoming) {
       return {
         success: true,
         statusCode: 200,
@@ -140,27 +238,7 @@ export class WhatsAppWebhookProcessor {
       };
     }
 
-    const phoneNumberId = value.metadata.phone_number_id;
-    const incomingMessages: WhatsAppIncomingMessage[] = value.messages || [];
-    const contacts: WhatsAppContact[] = value.contacts || [];
-
-    if (incomingMessages.length === 0) {
-      // Could be a status update (delivered, read, sent) which we acknowledge with 200 OK
-      return {
-        success: true,
-        statusCode: 200,
-        action: 'no_messages',
-      };
-    }
-
-    const firstMsg = incomingMessages[0];
-    if (!firstMsg) {
-      return {
-        success: true,
-        statusCode: 200,
-        action: 'no_messages',
-      };
-    }
+    const { phoneNumberId, message: firstMsg, contacts } = matchedIncoming;
 
     // 3. Resolve Tenant Channel Connection by phone_number_id
     const channelConnection = await this.deps.router.resolveByPhoneNumberId(phoneNumberId);
@@ -175,7 +253,7 @@ export class WhatsAppWebhookProcessor {
 
     const businessId = channelConnection.businessId;
     const customerPhone = firstMsg.from;
-    const customerContact = contacts.find((c) => c.wa_id === customerPhone);
+    const customerContact = contacts.find(c => c.wa_id === customerPhone);
     const customerName = customerContact?.profile?.name || undefined;
 
     // 3.1 Rate Limiter Check (Sliding Window per WhatsApp sender)
@@ -222,15 +300,47 @@ export class WhatsAppWebhookProcessor {
       'whatsapp'
     );
 
-    // Extract textual content
+    // Extract textual content & optional media attachment
     let content = '';
+    let contentType: ContentType = 'text';
+    let media: IncomingMediaAttachment | undefined;
+
     if (firstMsg.type === 'text' && firstMsg.text?.body) {
       content = firstMsg.text.body;
-    } else if (
-      firstMsg.type === 'interactive' &&
-      firstMsg.interactive?.button_reply?.title
-    ) {
-      content = firstMsg.interactive.button_reply.title;
+    } else if (firstMsg.type === 'interactive') {
+      content =
+        firstMsg.interactive?.button_reply?.title ||
+        firstMsg.interactive?.list_reply?.title ||
+        '[Selección interactiva]';
+      contentType = 'interactive';
+    } else if (firstMsg.type === 'button' && firstMsg.button?.text) {
+      content = firstMsg.button.text;
+    } else if (firstMsg.type === 'audio' && firstMsg.audio?.id) {
+      content = '[Nota de voz]';
+      contentType = 'audio';
+      media = {
+        type: 'audio',
+        mediaId: firstMsg.audio.id,
+        mimeType: firstMsg.audio.mime_type,
+      };
+    } else if (firstMsg.type === 'image' && firstMsg.image?.id) {
+      content = firstMsg.image.caption || '[Imagen recibida]';
+      contentType = 'image';
+      media = {
+        type: 'image',
+        mediaId: firstMsg.image.id,
+        mimeType: firstMsg.image.mime_type,
+        caption: firstMsg.image.caption,
+      };
+    } else if (firstMsg.type === 'document' && firstMsg.document?.id) {
+      content = firstMsg.document.caption || `[Documento: ${firstMsg.document.filename || 'archivo'}]`;
+      contentType = 'document';
+      media = {
+        type: 'document',
+        mediaId: firstMsg.document.id,
+        mimeType: firstMsg.document.mime_type,
+        caption: firstMsg.document.caption,
+      };
     } else {
       content = `[Mensaje recibido tipo: ${firstMsg.type}]`;
     }
@@ -239,13 +349,14 @@ export class WhatsAppWebhookProcessor {
     const receipt = await this.deps.conversationService.processIncomingMessage({
       businessId,
       conversationId: conversation.id,
-      externalMessageId: firstMsg.id, // e.g. "wamid.HBgM..."
+      externalMessageId: firstMsg.id,
       content,
-      contentType: 'text',
+      contentType,
       channelMetadata: {
         wa_id: customerPhone,
         phone_number_id: phoneNumberId,
         waba_id: channelConnection.wabaId,
+        ...(media ? { media_id: media.mediaId, mime_type: media.mimeType } : {}),
       },
     });
 
@@ -263,8 +374,6 @@ export class WhatsAppWebhookProcessor {
 
     // 7. Check state machine muting guard
     if (!receipt.canAIGenerate) {
-      // Conversation is in human_active or waiting_for_human state.
-      // AI bot is strictly muted!
       return {
         success: true,
         statusCode: 200,
@@ -385,6 +494,7 @@ export class WhatsAppWebhookProcessor {
     let replyText = 'Gracias por comunicarte con nosotros. En breve te atenderemos.';
     let inputTokens: number | undefined;
     let outputTokens: number | undefined;
+    let modelUsed = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
 
     if (this.deps.aiResponder) {
       const aiResponse = await this.deps.aiResponder({
@@ -393,12 +503,16 @@ export class WhatsAppWebhookProcessor {
         customerPhone,
         customerName,
         userMessageText: content,
+        media,
         channelConnection,
       });
 
       replyText = aiResponse.replyText;
       inputTokens = aiResponse.inputTokens;
       outputTokens = aiResponse.outputTokens;
+      if (aiResponse.modelUsed) {
+        modelUsed = aiResponse.modelUsed;
+      }
     }
 
     // 9. Record assistant message in conversation
@@ -408,7 +522,7 @@ export class WhatsAppWebhookProcessor {
       content: replyText,
       inputTokens,
       outputTokens,
-      modelUsed: 'gemini-2.5-flash',
+      modelUsed,
     });
 
     // 10. Dispatch outbound message via WhatsApp Cloud API

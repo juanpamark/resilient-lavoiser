@@ -1,9 +1,20 @@
-import type { WhatsAppSendResult, WhatsAppInteractiveButton } from './types.js';
+import type {
+  WhatsAppSendResult,
+  WhatsAppInteractiveButton,
+  WhatsAppPhoneProfile,
+} from './types.js';
 
 export interface WhatsAppClientOptions {
   apiVersion?: string;
   baseUrl?: string;
   fetchFn?: typeof fetch;
+}
+
+export interface DownloadedWhatsAppMedia {
+  buffer: Buffer;
+  base64: string;
+  mimeType: string;
+  byteLength: number;
 }
 
 export class WhatsAppClient {
@@ -50,9 +61,7 @@ export class WhatsAppClient {
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(
-        `Meta WhatsApp API error [${response.status}]: ${errorText}`
-      );
+      throw new Error(`Meta WhatsApp API error [${response.status}]: ${errorText}`);
     }
 
     return (await response.json()) as WhatsAppSendResult;
@@ -70,7 +79,7 @@ export class WhatsAppClient {
   ): Promise<WhatsAppSendResult> {
     const url = `${this.baseUrl}/${this.apiVersion}/${phoneNumberId}/messages`;
 
-    const formattedButtons: WhatsAppInteractiveButton[] = buttons.slice(0, 3).map((b) => ({
+    const formattedButtons: WhatsAppInteractiveButton[] = buttons.slice(0, 3).map(b => ({
       type: 'reply',
       reply: {
         id: b.id,
@@ -105,9 +114,7 @@ export class WhatsAppClient {
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(
-        `Meta WhatsApp API error [${response.status}]: ${errorText}`
-      );
+      throw new Error(`Meta WhatsApp API error [${response.status}]: ${errorText}`);
     }
 
     return (await response.json()) as WhatsAppSendResult;
@@ -143,5 +150,105 @@ export class WhatsAppClient {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Downloads incoming WhatsApp media (voice notes, payment receipt images, PDFs)
+   * via Meta's 2-step Graph API media endpoint and normalizes MIME types for Gemini.
+   */
+  async downloadMedia(
+    mediaId: string,
+    accessToken: string,
+    maxBytes: number = 15 * 1024 * 1024
+  ): Promise<DownloadedWhatsAppMedia> {
+    const metaUrl = `${this.baseUrl}/${this.apiVersion}/${encodeURIComponent(mediaId)}`;
+    const metaResponse = await this.fetchFn(metaUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!metaResponse.ok) {
+      const errText = await metaResponse.text();
+      throw new Error(`Meta media lookup failed [${metaResponse.status}]: ${errText}`);
+    }
+
+    const metaJson = (await metaResponse.json()) as {
+      url?: string;
+      mime_type?: string;
+      file_size?: number;
+    };
+
+    if (!metaJson.url) {
+      throw new Error('Meta media lookup did not return a download URL');
+    }
+
+    if (metaJson.file_size && metaJson.file_size > maxBytes) {
+      throw new Error(
+        `Media size (${metaJson.file_size} bytes) exceeds maximum allowed (${maxBytes} bytes)`
+      );
+    }
+
+    const binaryResponse = await this.fetchFn(metaJson.url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!binaryResponse.ok) {
+      throw new Error(`Meta media binary download failed [${binaryResponse.status}]`);
+    }
+
+    const arrayBuffer = await binaryResponse.arrayBuffer();
+    if (arrayBuffer.byteLength > maxBytes) {
+      throw new Error(
+        `Downloaded media (${arrayBuffer.byteLength} bytes) exceeds limit (${maxBytes} bytes)`
+      );
+    }
+
+    const buffer = Buffer.from(arrayBuffer);
+    const rawMime = (
+      metaJson.mime_type ||
+      binaryResponse.headers?.get?.('content-type') ||
+      'application/octet-stream'
+    )
+      .split(';')[0]!
+      .trim()
+      .toLowerCase();
+
+    return {
+      buffer,
+      base64: buffer.toString('base64'),
+      mimeType: rawMime,
+      byteLength: buffer.byteLength,
+    };
+  }
+
+  /**
+   * Verifies that a Phone Number ID + Access Token pair is valid in Meta Graph API.
+   */
+  async verifyPhoneNumberConnection(
+    phoneNumberId: string,
+    accessToken: string
+  ): Promise<WhatsAppPhoneProfile> {
+    const url = `${this.baseUrl}/${this.apiVersion}/${encodeURIComponent(
+      phoneNumberId
+    )}?fields=id,display_phone_number,verified_name,quality_rating`;
+
+    const response = await this.fetchFn(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Meta Graph API [${response.status}]: ${errText}`);
+    }
+
+    return (await response.json()) as WhatsAppPhoneProfile;
   }
 }

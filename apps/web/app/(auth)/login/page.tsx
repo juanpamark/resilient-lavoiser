@@ -1,128 +1,138 @@
 import React from 'react';
 import Link from 'next/link';
 import { login } from '../actions';
-import { Bot, Lock, Mail, AlertCircle, ArrowLeft } from 'lucide-react';
+import { ShieldCheck, ArrowLeft, AlertCircle } from 'lucide-react';
 
 interface LoginPageProps {
-  searchParams: Promise<{
-    error?: string;
-    redirect?: string;
-  }>;
+  searchParams: Promise<{ error?: string; redirect?: string }>;
 }
+
+const ERROR_MESSAGES: Record<string, string> = {
+  missing_credentials: 'Ingresa tu correo electrónico y contraseña.',
+  invalid_credentials: 'Correo o contraseña incorrectos. Verifica tus datos e intenta nuevamente.',
+  no_active_business: 'Tu cuenta aún no tiene un negocio asignado. Contacta al administrador de tu agencia.',
+  account_created_please_login: 'Tu cuenta se creó correctamente. Inicia sesión para entrar a tu panel.',
+};
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
   const params = await searchParams;
-  const error = params.error;
-  const redirectTo = params.redirect || '';
-
-  const getErrorMessage = (errCode?: string) => {
-    if (!errCode) return null;
-    switch (errCode) {
-      case 'unauthorized_platform_admin':
-        return 'Acceso denegado: Se requieren permisos de Administrador de Plataforma.';
-      case 'no_active_business':
-        return 'Tu cuenta no tiene una empresa o negocio asociado en el sistema.';
-      case 'missing_credentials':
-        return 'Por favor ingresa tu correo electrónico y contraseña.';
-      case 'invalid_credentials':
-      case 'Invalid login credentials':
-        return 'Credenciales incorrectas. Verifica tu correo y contraseña.';
-      default:
-        return decodeURIComponent(errCode);
-    }
-  };
-
-  const errorMessage = getErrorMessage(error);
+  const rawError = params.error;
+  const redirectTarget = params.redirect || '';
+  const errorText = rawError
+    ? ERROR_MESSAGES[rawError] || decodeURIComponent(rawError)
+    : null;
 
   return (
-    <div>
-      {/* Branding Header */}
-      <div className="text-center mb-8">
-        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white mx-auto shadow-lg shadow-blue-500/25 mb-3">
-          <Bot className="w-6 h-6" />
-        </div>
-        <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-          agilizio
-        </h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Inicia sesión para gestionar tus agentes, catálogo y bandeja en vivo
-        </p>
-      </div>
-
-      {/* Error Alert Box */}
-      {errorMessage && (
-        <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5 animate-fade-in">
-          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-          <div className="font-medium leading-relaxed">{errorMessage}</div>
-        </div>
-      )}
-
-      {/* Login Form */}
-      <form action={login} className="space-y-4">
-        <input type="hidden" name="redirect" value={redirectTo} />
-
-        <div>
-          <label
-            htmlFor="email"
-            className="block text-xs font-semibold text-slate-700 mb-1"
-          >
-            Correo Electrónico
-          </label>
-          <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-              <Mail className="w-4 h-4" />
-            </div>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              required
-              placeholder="tu-correo@empresa.com"
-              className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label
-            htmlFor="password"
-            className="block text-xs font-semibold text-slate-700 mb-1"
-          >
-            Contraseña
-          </label>
-          <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-              <Lock className="w-4 h-4" />
-            </div>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              required
-              placeholder="••••••••"
-              className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
-            />
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          className="w-full mt-2 py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-md shadow-blue-500/20 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-all cursor-pointer"
-        >
-          Iniciar Sesión
-        </button>
-      </form>
-
-      {/* Footer link to Return Home */}
-      <div className="mt-6 pt-6 border-t border-slate-100 text-center">
+    <div className="min-h-screen bg-[#FAF8F5] text-[#141413] flex flex-col justify-between p-6">
+      <div className="max-w-md w-full mx-auto pt-4">
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#575653] hover:text-[#141413] transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          Volver a la página principal
+          Volver al inicio
         </Link>
       </div>
+
+      <div className="max-w-md w-full mx-auto my-auto py-8">
+        <div className="bg-white border border-[#E8E6DF] rounded-xl p-7 shadow-[0_2px_12px_rgba(12,31,23,0.04)]">
+          <div className="flex items-center gap-2.5 mb-6">
+            <div className="h-8 w-8 rounded-lg bg-[#FFD233] border border-[#111315] text-[#111315] flex items-center justify-center font-extrabold text-sm">
+              A
+            </div>
+            <div>
+              <span className="font-bold text-base tracking-tight text-[#111315] block leading-none">
+                agilizio
+              </span>
+              <span className="text-[11px] text-[#5C6066]">
+                Panel operativo multi-negocio
+              </span>
+            </div>
+          </div>
+
+          <h1 className="text-xl font-semibold tracking-tight text-[#141413]">
+            Iniciar sesión
+          </h1>
+          <p className="text-xs text-[#575653] mt-1 mb-6">
+            Accede a tu bandeja de WhatsApp, catálogo y agente de inteligencia artificial.
+          </p>
+
+          {errorText && (
+            <div
+              role="alert"
+              className="mb-5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{errorText}</span>
+            </div>
+          )}
+
+          <form action={login} className="space-y-4">
+            {redirectTarget && (
+              <input type="hidden" name="redirect" value={redirectTarget} />
+            )}
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="email"
+                className="block text-xs font-medium text-[#141413]"
+              >
+                Correo electrónico
+              </label>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="nombre@negocio.com"
+                className="w-full h-9 px-3 text-sm bg-[#FAF8F5] border border-[#D5D2C8] rounded-md text-[#141413] placeholder:text-[#8A8884] focus:outline-none focus:bg-white focus:border-[#0F291E] focus:ring-2 focus:ring-[#0F291E]/15 transition-all"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="password"
+                className="block text-xs font-medium text-[#141413]"
+              >
+                Contraseña
+              </label>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                required
+                autoComplete="current-password"
+                placeholder="••••••••"
+                className="w-full h-9 px-3 text-sm bg-[#FAF8F5] border border-[#D5D2C8] rounded-md text-[#141413] placeholder:text-[#8A8884] focus:outline-none focus:bg-white focus:border-[#0F291E] focus:ring-2 focus:ring-[#0F291E]/15 transition-all"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full h-10 rounded-lg bg-[#FFD233] hover:bg-[#F5B800] active:translate-y-[1px] text-[#111315] border border-[#111315] text-sm font-bold transition-all cursor-pointer"
+            >
+              Ingresar al panel
+            </button>
+          </form>
+
+          <div className="mt-5 rounded-lg bg-[#FFF7D6] border border-[#F5B800]/50 px-3.5 py-2.5 text-center text-xs text-[#111315]">
+            ¿Nuevo en Agilizio?{' '}
+            <Link href="/signup" className="font-bold underline underline-offset-2 hover:text-[#111315]">
+              Crea tu cuenta gratis en 5 minutos →
+            </Link>
+          </div>
+
+          <div className="mt-5 pt-4 border-t border-[#E8E6DF] flex items-center gap-2 text-[11px] text-[#8A8884]">
+            <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+            <span>Aislamiento multi-tenant y cifrado de credenciales por negocio.</span>
+          </div>
+        </div>
+      </div>
+
+      <footer className="text-center text-[11px] text-[#8A8884]">
+        © {new Date().getFullYear()} Agilizio · Infraestructura conversacional con IA
+      </footer>
     </div>
   );
 }

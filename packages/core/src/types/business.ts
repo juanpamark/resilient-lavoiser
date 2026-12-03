@@ -2,7 +2,11 @@
  * Business (Tenant) definitions
  */
 
+import type { IndustryType } from './agent.js';
+
 export type BusinessStatus = 'active' | 'suspended' | 'trial' | 'archived';
+
+export type PlanTier = 'trial' | 'starter' | 'growth' | 'pro' | 'enterprise';
 
 export interface BusinessHours {
   timezone: string;
@@ -19,15 +23,23 @@ export interface BusinessLocation {
   address?: string;
   city?: string;
   country?: string;
+  phone?: string;
   latitude?: number;
   longitude?: number;
 }
 
 export interface Business {
-  id: string; // UUID v7
+  id: string;
+  slug?: string;
   name: string;
   description: string | null;
+  industry?: IndustryType;
   status: BusinessStatus;
+  plan_tier?: PlanTier;
+  trial_ends_at?: string | null;
+  monthly_conversation_limit?: number;
+  monthly_token_limit?: number;
+  onboarding_completed?: boolean;
   timezone: string;
   business_hours: BusinessHours | null;
   location: BusinessLocation | null;
@@ -37,9 +49,9 @@ export interface Business {
 }
 
 export interface Membership {
-  id: string; // UUID v7
-  user_id: string; // UUID v7 (Supabase auth.users)
-  business_id: string; // UUID v7
+  id: string;
+  user_id: string;
+  business_id: string;
   role: 'owner' | 'admin' | 'staff';
   is_active: boolean;
   created_at: string;

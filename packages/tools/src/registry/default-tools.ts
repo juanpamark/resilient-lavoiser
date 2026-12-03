@@ -4,6 +4,7 @@ import { searchProductsTool, getProductDetailsTool } from '../definitions/catalo
 import { calculateOrderTool, createOrderTool } from '../definitions/order.tools.js';
 import { transferToHumanTool } from '../definitions/handoff.tool.js';
 import { checkAvailabilityTool, bookAppointmentTool } from '../definitions/appointment.tools.js';
+import { searchKnowledgeTool } from '../definitions/knowledge.tool.js';
 
 export function registerDefaultTools(registry?: ToolRegistry): ToolRegistry {
   const reg = registry || ToolRegistry.getInstance();
@@ -16,6 +17,7 @@ export function registerDefaultTools(registry?: ToolRegistry): ToolRegistry {
   reg.register(transferToHumanTool);
   reg.register(checkAvailabilityTool);
   reg.register(bookAppointmentTool);
+  reg.register(searchKnowledgeTool);
 
   return reg;
 }

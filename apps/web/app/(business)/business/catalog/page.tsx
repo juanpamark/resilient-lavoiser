@@ -1,770 +1,637 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import * as React from 'react';
+import Link from 'next/link';
 import {
-  UtensilsCrossed,
   Plus,
   Search,
-  Trash2,
-  Edit2,
-  CheckCircle,
-  XCircle,
-  AlertTriangle,
-  Loader2,
-  RefreshCw,
-  Sparkles,
   ExternalLink,
+  Pencil,
+  Trash2,
+  Upload,
+  Package,
+  X,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import {
   getProductsAction,
   createProductAction,
   updateProductAction,
-  deleteProductAction,
   toggleProductAvailabilityAction,
+  deleteProductAction,
+  bulkImportProductsAction,
   type CatalogProduct,
 } from '@/lib/actions/catalog.actions';
-
-const initialSantaCruzProducts: CatalogProduct[] = [
-  {
-    id: 'p1',
-    name: 'Parrillada Especial Santa Cruz',
-    sku: 'CAR-PAR-01',
-    category: 'Parrilla & Carnes',
-    price: 75000,
-    description: 'Punta de anca, pechuga a la brasa, costilla, chorizo artesanal, arepa de choclo y papas criollas con chimichurri casero.',
-    isAvailable: true,
-  },
-  {
-    id: 'p2',
-    name: 'Churrasco a la Brasa 350g',
-    sku: 'CAR-CHU-02',
-    category: 'Parrilla & Carnes',
-    price: 42000,
-    description: 'Corte tierno de chatas maduradas al carbón, servido con yuca al vapor, ensalada fresca campesina y chimichurri.',
-    isAvailable: true,
-  },
-  {
-    id: 'p3',
-    name: 'Bandeja Típica Santa Cruz',
-    sku: 'TIP-BAN-03',
-    category: 'Platos Típicos',
-    price: 36000,
-    description: 'Fríjoles campesinos, arroz, carne molida en paila, chicharrón crocante carnudo, huevo frito, tajada de maduro y aguacate.',
-    isAvailable: true,
-  },
-  {
-    id: 'p4',
-    name: 'Costillas BBQ Ahumadas',
-    sku: 'CAR-COS-04',
-    category: 'Parrilla & Carnes',
-    price: 38500,
-    description: '500g de costillas tiernas bañadas en salsa BBQ artesanal con panela y especias, con papas a la francesa.',
-    isAvailable: true,
-  },
-  {
-    id: 'p5',
-    name: 'Cazuela de Mariscos Tradicional',
-    sku: 'PES-CAZ-05',
-    category: 'Pescados & Mariscos',
-    price: 48000,
-    description: 'Camarones, calamares y filete de pescado en crema de coco y cilantro fresco, servida con arroz de coco y patacones.',
-    isAvailable: true,
-  },
-  {
-    id: 'p6',
-    name: 'Picada Campesina Familiar (4 personas)',
-    sku: 'COM-PIC-06',
-    category: 'Para Compartir',
-    price: 95000,
-    description: 'Lomo de cerdo, carne de res, chicharrón, morcilla, plátano maduro con queso, arepitas y ají casero.',
-    isAvailable: true,
-  },
-  {
-    id: 'p7',
-    name: 'Jugo Natural en Fruta Fresca',
-    sku: 'BEB-JUG-07',
-    category: 'Bebidas',
-    price: 7500,
-    description: 'Fruta 100% natural (Mango, Maracuyá, Lulo, Mora o Guanábana), en agua o leche.',
-    isAvailable: true,
-  },
-  {
-    id: 'p8',
-    name: 'Limonada de Coco Frappé',
-    sku: 'BEB-LIM-08',
-    category: 'Bebidas',
-    price: 9500,
-    description: 'Cremosa leche de coco de la costa con limón fresco, hierbabuena y hielo frappé.',
-    isAvailable: true,
-  },
-];
+import { getIndustryProfile } from '@/lib/industry-dictionary';
+import type { IndustryType } from '@platform/core';
 
 export default function BusinessCatalogPage() {
-  const [products, setProducts] = useState<CatalogProduct[]>(initialSantaCruzProducts);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [productToDelete, setProductToDelete] = useState<CatalogProduct | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [products, setProducts] = React.useState<CatalogProduct[]>([]);
+  const [businessSlug, setBusinessSlug] = React.useState<string>('');
+  const [industry, setIndustry] = React.useState<IndustryType>('food_and_beverage');
+  const [loading, setLoading] = React.useState<boolean>(true);
+  const [searchQuery, setSearchQuery] = React.useState<string>('');
+  const [categoryFilter, setCategoryFilter] = React.useState<string>('all');
+  const [availabilityFilter, setAvailabilityFilter] = React.useState<
+    'all' | 'available' | 'sold_out'
+  >('all');
 
-  // Edit State
-  const [productToEdit, setProductToEdit] = useState<CatalogProduct | null>(null);
-  const [isUpdating, setIsUpdating] = useState(false);
-  const [editForm, setEditForm] = useState({
-    name: '',
-    sku: '',
-    category: 'Parrilla & Carnes',
-    price: '',
-    description: '',
-    isAvailable: true,
-  });
+  // Form state (inline collapsible editor, no noisy modal unless needed)
+  const [showEditor, setShowEditor] = React.useState<boolean>(false);
+  const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [formName, setFormName] = React.useState('');
+  const [formSku, setFormSku] = React.useState('');
+  const [formCategory, setFormCategory] = React.useState('');
+  const [formPrice, setFormPrice] = React.useState('');
+  const [formDescription, setFormDescription] = React.useState('');
+  const [saving, setSaving] = React.useState(false);
 
-  const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  // CSV Import panel
+  const [showCsvImport, setShowCsvImport] = React.useState(false);
+  const [csvText, setCsvText] = React.useState('');
+  const [importing, setImporting] = React.useState(false);
 
-  const [newProduct, setNewProduct] = useState({
-    name: '',
-    sku: '',
-    category: 'Parrilla & Carnes',
-    price: '',
-    description: '',
-  });
+  const [notice, setNotice] = React.useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
-  const showNotification = (message: string, type: 'success' | 'error' = 'success') => {
-    setNotification({ message, type });
-    setTimeout(() => setNotification(null), 3500);
-  };
-
-  // Fetch real products from Supabase
-  const loadProducts = async () => {
-    setIsLoading(true);
-    try {
-      const res = await getProductsAction();
-      if (res.success && res.data && res.data.length > 0) {
-        setProducts(res.data);
-      } else {
-        setProducts(initialSantaCruzProducts);
-      }
-    } catch {
-      setProducts(initialSantaCruzProducts);
-    } finally {
-      setIsLoading(false);
+  const loadProducts = React.useCallback(async () => {
+    setLoading(true);
+    const res = await getProductsAction();
+    if (res.success && res.data) {
+      setProducts(res.data);
+      if (res.businessSlug) setBusinessSlug(res.businessSlug);
+      if (res.industry) setIndustry(res.industry);
+    } else if (res.error) {
+      setNotice({ type: 'error', text: res.error });
     }
-  };
-
-  useEffect(() => {
-    loadProducts();
+    setLoading(false);
   }, []);
 
-  // Quick Toggle Availability
-  const toggleAvailability = async (id: string) => {
-    const target = products.find((p) => p.id === id);
-    if (!target) return;
+  React.useEffect(() => {
+    void loadProducts();
+  }, [loadProducts]);
 
-    const newStatus = !target.isAvailable;
-    // Optimistic UI update
-    setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, isAvailable: newStatus } : p))
-    );
+  const profile = getIndustryProfile(industry);
 
-    const statusLabel = newStatus ? 'DISPONIBLE' : 'AGOTADO';
-    showNotification(
-      `"${target.name}" marcado como ${statusLabel}. El cambio se sincronizó con el sitio web y el agente de WhatsApp.`
-    );
+  const categories = React.useMemo(() => {
+    const fromDb = products.map(p => p.category).filter(Boolean);
+    return Array.from(new Set([...fromDb, ...profile.defaultCategories]));
+  }, [products, profile.defaultCategories]);
 
-    try {
-      const res = await toggleProductAvailabilityAction(id, newStatus);
-      if (!res.success) {
-        showNotification(res.error || 'Error al actualizar disponibilidad', 'error');
-        // Rollback
-        setProducts((prev) =>
-          prev.map((p) => (p.id === id ? { ...p, isAvailable: !newStatus } : p))
-        );
-      }
-    } catch {
-      // Rollback on network failure
-      setProducts((prev) =>
-        prev.map((p) => (p.id === id ? { ...p, isAvailable: !newStatus } : p))
+  const filteredProducts = React.useMemo(() => {
+    return products.filter(p => {
+      if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
+      if (availabilityFilter === 'available' && !p.isAvailable) return false;
+      if (availabilityFilter === 'sold_out' && p.isAvailable) return false;
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
       );
-    }
-  };
-
-  // Open Edit Modal
-  const handleOpenEditModal = (prod: CatalogProduct) => {
-    setProductToEdit(prod);
-    setEditForm({
-      name: prod.name,
-      sku: prod.sku,
-      category: prod.category,
-      price: String(prod.price),
-      description: prod.description,
-      isAvailable: prod.isAvailable,
     });
+  }, [products, categoryFilter, availabilityFilter, searchQuery]);
+
+  const openCreateForm = () => {
+    setEditingId(null);
+    setFormName('');
+    setFormSku('');
+    setFormCategory(profile.defaultCategories[0] || 'General');
+    setFormPrice('');
+    setFormDescription('');
+    setShowEditor(true);
+    setShowCsvImport(false);
   };
 
-  // Submit Edit Form
-  const handleSaveEdit = async (e: React.FormEvent) => {
+  const openEditForm = (product: CatalogProduct) => {
+    setEditingId(product.id);
+    setFormName(product.name);
+    setFormSku(product.sku);
+    setFormCategory(product.category);
+    setFormPrice(String(product.price));
+    setFormDescription(product.description);
+    setShowEditor(true);
+    setShowCsvImport(false);
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!productToEdit || !editForm.name.trim() || !editForm.price) return;
+    if (!formName.trim()) return;
+    setSaving(true);
+    setNotice(null);
 
-    setIsUpdating(true);
-    try {
-      const res = await updateProductAction(productToEdit.id, {
-        name: editForm.name.trim(),
-        sku: editForm.sku.trim(),
-        category: editForm.category,
-        price: Number(editForm.price),
-        description: editForm.description.trim(),
-        isAvailable: editForm.isAvailable,
-      });
+    const payload = {
+      name: formName.trim(),
+      sku: formSku.trim() || undefined,
+      category: formCategory.trim() || 'General',
+      price: Number(formPrice) || 0,
+      description: formDescription.trim(),
+    };
 
-      if (res.success && res.data) {
-        setProducts((prev) =>
-          prev.map((p) => (p.id === productToEdit.id ? res.data! : p))
-        );
-        showNotification(`Plato "${res.data.name}" actualizado exitosamente en Supabase.`);
-        setProductToEdit(null);
+    const res = editingId
+      ? await updateProductAction(editingId, payload)
+      : await createProductAction(payload);
+
+    if (res.success && res.data) {
+      if (editingId) {
+        setProducts(prev => prev.map(p => (p.id === editingId ? res.data! : p)));
+        setNotice({ type: 'success', text: `"${res.data.name}" actualizado.` });
       } else {
-        showNotification(res.error || 'Error al actualizar el plato', 'error');
+        setProducts(prev => [...prev, res.data!]);
+        setNotice({ type: 'success', text: `"${res.data.name}" agregado al catálogo.` });
       }
-    } catch {
-      showNotification('Error de conexión al actualizar plato', 'error');
-    } finally {
-      setIsUpdating(false);
+      setShowEditor(false);
+    } else {
+      setNotice({ type: 'error', text: res.error || 'Error guardando ítem.' });
     }
+    setSaving(false);
   };
 
-  const handleConfirmDelete = async () => {
-    if (!productToDelete) return;
-    setIsDeleting(true);
-
-    try {
-      const res = await deleteProductAction(productToDelete.id);
-      if (res.success) {
-        setProducts((prev) => prev.filter((p) => p.id !== productToDelete.id));
-        showNotification(`Plato "${productToDelete.name}" eliminado del catálogo.`);
-      } else {
-        showNotification(res.error || 'Error al eliminar el plato', 'error');
-      }
-    } catch {
-      showNotification('Error de conexión al eliminar', 'error');
-    } finally {
-      setIsDeleting(false);
-      setProductToDelete(null);
-    }
-  };
-
-  const handleAddProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProduct.name.trim() || !newProduct.price) return;
-
-    setIsSubmitting(true);
-    try {
-      const res = await createProductAction({
-        name: newProduct.name.trim(),
-        sku: newProduct.sku.trim(),
-        category: newProduct.category,
-        price: Number(newProduct.price),
-        description: newProduct.description.trim(),
-      });
-
-      if (res.success && res.data) {
-        setProducts((prev) => [res.data!, ...prev]);
-        showNotification(`"${newProduct.name}" agregado exitosamente al catálogo.`);
-        setIsModalOpen(false);
-        setNewProduct({
-          name: '',
-          sku: '',
-          category: 'Parrilla & Carnes',
-          price: '',
-          description: '',
-        });
-      } else {
-        showNotification(res.error || 'No se pudo crear el producto', 'error');
-      }
-    } catch {
-      showNotification('Error de conexión al registrar producto', 'error');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const filteredProducts = products.filter((p) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      p.name.toLowerCase().includes(q) ||
-      p.category.toLowerCase().includes(q) ||
-      p.description.toLowerCase().includes(q) ||
-      p.sku.toLowerCase().includes(q)
+  const handleToggleAvailability = async (product: CatalogProduct, nextVal: boolean) => {
+    setProducts(prev =>
+      prev.map(p => (p.id === product.id ? { ...p, isAvailable: nextVal } : p))
     );
-  });
+    const res = await toggleProductAvailabilityAction(product.id, nextVal);
+    if (!res.success) {
+      setProducts(prev =>
+        prev.map(p => (p.id === product.id ? { ...p, isAvailable: !nextVal } : p))
+      );
+      setNotice({ type: 'error', text: res.error || 'Error cambiando disponibilidad.' });
+    }
+  };
+
+  const handleDelete = async (product: CatalogProduct) => {
+    const res = await deleteProductAction(product.id);
+    if (res.success) {
+      setProducts(prev => prev.filter(p => p.id !== product.id));
+      setNotice({ type: 'success', text: `"${product.name}" eliminado.` });
+    } else {
+      setNotice({ type: 'error', text: res.error || 'Error eliminando producto.' });
+    }
+  };
+
+  const handleCsvImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const lines = csvText
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(Boolean);
+
+    const parsed = lines
+      .map(line => {
+        const parts = line.split(/[,;]/).map(s => s.trim());
+        const name = parts[0] || '';
+        const category = parts[1] || profile.defaultCategories[0] || 'General';
+        const price = Number((parts[2] || '0').replace(/[^0-9.]/g, '')) || 0;
+        const description = parts.slice(3).join(', ');
+        return { name, category, price, description };
+      })
+      .filter(
+        r => r.name.length > 0 && r.name.toLowerCase() !== 'nombre'
+      );
+
+    if (parsed.length === 0) {
+      setNotice({
+        type: 'error',
+        text: 'Formato esperado por línea: Nombre, Categoría, Precio, Descripción',
+      });
+      return;
+    }
+
+    setImporting(true);
+    const res = await bulkImportProductsAction(parsed);
+    if (res.success) {
+      setCsvText('');
+      setShowCsvImport(false);
+      await loadProducts();
+      setNotice({
+        type: 'success',
+        text: `${res.data?.insertedCount || parsed.length} elementos importados al catálogo.`,
+      });
+    } else {
+      setNotice({ type: 'error', text: res.error || 'Error importando CSV.' });
+    }
+    setImporting(false);
+  };
+
+  const availableCount = products.filter(p => p.isAvailable).length;
+  const soldOutCount = products.length - availableCount;
 
   return (
-    <div className="p-8 space-y-8 max-w-7xl mx-auto w-full">
+    <div className="max-w-6xl mx-auto p-6 space-y-5">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-              Menú y Catálogo — Restaurante Santa Cruz
-            </h2>
-            <Badge variant="purple">Catálogo en Vivo</Badge>
-          </div>
-          <p className="text-sm text-slate-500 mt-1">
-            Los cambios de precios, disponibilidad y descripciones se sincronizan automáticamente en tu sitio web y con el agente de WhatsApp.
+          <h1 className="text-xl font-semibold tracking-tight text-[#141413]">
+            {profile.catalogNavLabel}
+          </h1>
+          <p className="text-xs text-[#575653] mt-0.5">
+            Fuente oficial de precios y disponibilidad que consulta tu agente IA en cada conversación.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <a
-            href="/menu/restaurante-santa-cruz"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 transition-colors shadow-xs"
-            title="Abrir menú digital público de comensales"
+        <div className="flex flex-wrap items-center gap-2">
+          {businessSlug && (
+            <Link
+              href={`/menu/${businessSlug}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                rightIcon={<ExternalLink className="w-3.5 h-3.5" />}
+              >
+                {profile.publicCatalogLabel}
+              </Button>
+            </Link>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={<Upload className="w-3.5 h-3.5" />}
+            onClick={() => {
+              setShowCsvImport(v => !v);
+              setShowEditor(false);
+            }}
           >
-            <ExternalLink className="w-3.5 h-3.5 text-amber-700" />
-            Ver Menú Público
-          </a>
-
-          <button
-            onClick={loadProducts}
-            disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
-            title="Recargar catálogo de base de datos"
+            Importar CSV
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            leftIcon={<Plus className="w-3.5 h-3.5" />}
+            onClick={openCreateForm}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            Sincronizar
-          </button>
-
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold shadow-sm hover:bg-blue-700 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            Nuevo Plato / Producto
-          </button>
+            Nuevo {profile.itemSingular.toLowerCase()}
+          </Button>
         </div>
       </div>
 
-      {notification && (
+      {notice && (
         <div
-          className={`p-4 rounded-xl border text-sm font-medium flex items-center justify-between animate-fade-in shadow-sm ${
-            notification.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
-          }`}
+          className={[
+            'rounded-lg border px-3.5 py-2.5 text-xs flex items-center justify-between gap-2',
+            notice.type === 'success'
+              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+              : 'bg-red-50 border-red-200 text-red-800',
+          ].join(' ')}
         >
-          <div className="flex items-center gap-2">
-            {notification.type === 'success' ? (
-              <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+          <span className="flex items-center gap-2">
+            {notice.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
             ) : (
-              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+              <AlertCircle className="w-4 h-4 shrink-0" />
             )}
-            <span>{notification.message}</span>
-          </div>
+            {notice.text}
+          </span>
           <button
-            onClick={() => setNotification(null)}
-            className="text-xs opacity-70 hover:opacity-100 font-bold"
+            type="button"
+            onClick={() => setNotice(null)}
+            className="cursor-pointer opacity-70 hover:opacity-100"
           >
-            ✕
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Catalog Table Card */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between w-full">
-            <CardTitle>Artículos del Menú ({filteredProducts.length})</CardTitle>
-            <div className="relative w-72">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+      {/* Inline Editor */}
+      {showEditor && (
+        <form
+          onSubmit={handleSaveProduct}
+          className="rounded-xl border border-[#D5D2C8] bg-white p-5 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-[#141413]">
+              {editingId
+                ? `Editar ${profile.itemSingular.toLowerCase()}`
+                : `Agregar ${profile.itemSingular.toLowerCase()}`}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowEditor(false)}
+              className="text-[#8A8884] hover:text-[#141413] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="space-y-1 sm:col-span-2">
+              <label className="text-xs font-medium text-[#141413]">Nombre</label>
               <input
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar por plato, ingrediente o SKU..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                required
+                value={formName}
+                onChange={e => setFormName(e.target.value)}
+                placeholder={`Nombre del ${profile.itemSingular.toLowerCase()}`}
+                className="w-full h-9 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md focus:bg-white focus:border-[#0F291E] focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[#141413]">Categoría</label>
+              <input
+                type="text"
+                list="catalog-categories"
+                value={formCategory}
+                onChange={e => setFormCategory(e.target.value)}
+                className="w-full h-9 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md focus:bg-white focus:border-[#0F291E] focus:outline-none"
+              />
+              <datalist id="catalog-categories">
+                {categories.map(cat => (
+                  <option key={cat} value={cat} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[#141413]">
+                Precio oficial (COP)
+              </label>
+              <input
+                type="number"
+                min="0"
+                required
+                value={formPrice}
+                onChange={e => setFormPrice(e.target.value)}
+                className="w-full h-9 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md font-mono metric-mono focus:bg-white focus:border-[#0F291E] focus:outline-none"
               />
             </div>
           </div>
-        </CardHeader>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-100 text-xs uppercase">
-              <tr>
-                <th className="px-6 py-3.5">Plato / Producto</th>
-                <th className="px-6 py-3.5">Categoría</th>
-                <th className="px-6 py-3.5">SKU</th>
-                <th className="px-6 py-3.5">Precio (COP)</th>
-                <th className="px-6 py-3.5">Disponibilidad en Vivo</th>
-                <th className="px-6 py-3.5 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
-              {filteredProducts.map((prod) => (
-                <tr key={prod.id} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="px-6 py-4">
-                    <div className="font-semibold text-slate-900">{prod.name}</div>
-                    <div className="text-xs text-slate-500 max-w-sm truncate">{prod.description}</div>
-                  </td>
-                  <td className="px-6 py-4 text-slate-600">
-                    <Badge variant="outline">{prod.category}</Badge>
-                  </td>
-                  <td className="px-6 py-4 font-mono text-xs text-slate-500">{prod.sku}</td>
-                  <td className="px-6 py-4 font-semibold text-slate-900">
-                    ${Number(prod.price || 0).toLocaleString('es-CO')}
-                  </td>
-                  <td className="px-6 py-4">
-                    <button
-                      onClick={() => toggleAvailability(prod.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer shadow-xs border ${
-                        prod.isAvailable
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                          : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-                      }`}
-                      title="Haz clic para alternar entre Disponible y Agotado"
-                    >
-                      {prod.isAvailable ? (
-                        <>
-                          <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Disponible</span>
-                        </>
-                      ) : (
-                        <>
-                          <XCircle className="w-3.5 h-3.5 text-rose-600" />
-                          <span>Agotado</span>
-                        </>
-                      )}
-                    </button>
-                  </td>
-                  <td className="px-6 py-4 text-right">
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        onClick={() => handleOpenEditModal(prod)}
-                        title="Editar plato y precio"
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => setProductToDelete(prod)}
-                        title="Eliminar plato"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
+
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[#141413]">
+                Descripción (ingredientes, duración o detalles)
+              </label>
+              <input
+                type="text"
+                value={formDescription}
+                onChange={e => setFormDescription(e.target.value)}
+                placeholder="Detalle útil para clientes y para el agente IA"
+                className="w-full h-9 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md focus:bg-white focus:border-[#0F291E] focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[#141413]">SKU (opcional)</label>
+              <input
+                type="text"
+                value={formSku}
+                onChange={e => setFormSku(e.target.value)}
+                placeholder="Auto"
+                className="w-full h-9 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowEditor(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={saving}>
+              {editingId ? 'Guardar cambios' : 'Crear en catálogo'}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {/* Inline CSV Import */}
+      {showCsvImport && (
+        <form
+          onSubmit={handleCsvImport}
+          className="rounded-xl border border-[#D5D2C8] bg-white p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-[#141413]">
+                Importación masiva (CSV / texto)
+              </h2>
+              <p className="text-xs text-[#575653]">
+                Una línea por producto: <code className="font-mono">Nombre, Categoría, Precio, Descripción</code>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCsvImport(false)}
+              className="text-[#8A8884] hover:text-[#141413] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <textarea
+            rows={5}
+            value={csvText}
+            onChange={e => setCsvText(e.target.value)}
+            placeholder={
+              'Limonada Natural, Bebidas, 8000, Limonada fresca recién exprimida\nBandeja Especial, Platos Fuertes, 38000, Incluye bebida del día'
+            }
+            className="w-full p-3 text-xs font-mono bg-[#FAF8F5] border border-[#D5D2C8] rounded-md focus:bg-white focus:border-[#0F291E] focus:outline-none"
+          />
+
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowCsvImport(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={importing}>
+              Importar líneas
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {/* Filter Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 flex-1">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <Search className="w-3.5 h-3.5 text-[#8A8884] absolute left-3 top-2.5" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder={`Buscar ${profile.itemPlural.toLowerCase()}...`}
+              className="w-full h-8 pl-8 pr-3 text-xs bg-white border border-[#D5D2C8] rounded-md focus:outline-none focus:border-[#0F291E]"
+            />
+          </div>
+
+          <select
+            value={categoryFilter}
+            onChange={e => setCategoryFilter(e.target.value)}
+            className="h-8 px-2.5 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413]"
+          >
+            <option value="all">Todas las categorías</option>
+            {Array.from(new Set(products.map(p => p.category))).map(cat => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <div className="inline-flex p-0.5 bg-[#F3F1EC] rounded-md border border-[#E8E6DF] text-xs">
+            {[
+              { id: 'all', label: `Todos (${products.length})` },
+              { id: 'available', label: `Disponibles (${availableCount})` },
+              { id: 'sold_out', label: `Agotados (${soldOutCount})` },
+            ].map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setAvailabilityFilter(opt.id as any)}
+                className={[
+                  'px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer',
+                  availabilityFilter === opt.id
+                    ? 'bg-white text-[#141413] shadow-2xs'
+                    : 'text-[#575653]',
+                ].join(' ')}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="rounded-xl border border-[#E8E6DF] bg-white overflow-hidden">
+        {loading ? (
+          <div className="p-6 space-y-3 animate-pulse">
+            {[1, 2, 3, 4].map(i => (
+              <div key={i} className="h-10 bg-[#F3F1EC] rounded" />
+            ))}
+          </div>
+        ) : filteredProducts.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#E8E6DF] bg-[#FAF8F5] text-[11px] font-medium text-[#575653]">
+                  <th className="py-2.5 px-4">{profile.itemSingular}</th>
+                  <th className="py-2.5 px-3">Categoría</th>
+                  <th className="py-2.5 px-3 text-right">Precio</th>
+                  <th className="py-2.5 px-3 text-center">Disponible hoy</th>
+                  <th className="py-2.5 px-4 text-right">Acciones</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-
-      {/* Modal Agregar Producto */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
-            <h3 className="font-bold text-slate-900 text-lg mb-1">Agregar Plato a la Carta</h3>
-            <p className="text-xs text-slate-500 mb-5">
-              Al guardar, se reflejará de inmediato en el sitio web y el agente de IA podrá ofrecerlo.
-            </p>
-
-            <form onSubmit={handleAddProduct} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nombre del Plato / Bebida
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newProduct.name}
-                  onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })}
-                  placeholder="Ej: Lomo al Trapo Santa Cruz"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Precio (COP)
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    value={newProduct.price}
-                    onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
-                    placeholder="45000"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Categoría
-                  </label>
-                  <select
-                    value={newProduct.category}
-                    onChange={(e) => setNewProduct({ ...newProduct, category: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+              </thead>
+              <tbody className="divide-y divide-[#E8E6DF] text-xs">
+                {filteredProducts.map(product => (
+                  <tr
+                    key={product.id}
+                    className="hover:bg-[#FAF8F5]/70 transition-colors"
                   >
-                    <option value="Parrilla & Carnes">Parrilla & Carnes</option>
-                    <option value="Platos Típicos">Platos Típicos</option>
-                    <option value="Pescados & Mariscos">Pescados & Mariscos</option>
-                    <option value="Para Compartir">Para Compartir</option>
-                    <option value="Bebidas">Bebidas</option>
-                    <option value="Postres">Postres</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  SKU (Código Interno)
-                </label>
-                <input
-                  type="text"
-                  value={newProduct.sku}
-                  onChange={(e) => setNewProduct({ ...newProduct, sku: e.target.value })}
-                  placeholder="CAR-LOM-09"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Descripción e Ingredientes
-                </label>
-                <textarea
-                  rows={2}
-                  value={newProduct.description}
-                  onChange={(e) => setNewProduct({ ...newProduct, description: e.target.value })}
-                  placeholder="Detalla guarniciones, términos de carne y alérgenos..."
-                  className="w-full p-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3">
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm disabled:opacity-50"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" /> Guardando...
-                    </>
-                  ) : (
-                    'Guardar Plato'
-                  )}
-                </button>
-              </div>
-            </form>
+                    <td className="py-3 px-4 max-w-md">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={[
+                            'font-medium',
+                            product.isAvailable
+                              ? 'text-[#141413]'
+                              : 'text-[#8A8884] line-through',
+                          ].join(' ')}
+                        >
+                          {product.name}
+                        </span>
+                        <span className="text-[10px] font-mono text-[#8A8884]">
+                          {product.sku}
+                        </span>
+                      </div>
+                      {product.description && (
+                        <p className="text-[11px] text-[#575653] line-clamp-1 mt-0.5">
+                          {product.description}
+                        </p>
+                      )}
+                    </td>
+                    <td className="py-3 px-3">
+                      <span className="inline-flex px-2 py-0.5 rounded bg-[#F3F1EC] text-[11px] text-[#575653]">
+                        {product.category}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono metric-mono font-semibold text-[#141413]">
+                      ${product.price.toLocaleString('es-CO')}
+                    </td>
+                    <td className="py-3 px-3 text-center">
+                      <div className="inline-flex items-center gap-2">
+                        <Switch
+                          size="sm"
+                          checked={product.isAvailable}
+                          onCheckedChange={val =>
+                            handleToggleAvailability(product, val)
+                          }
+                        />
+                        <span
+                          className={[
+                            'text-[11px] font-medium w-16 text-left',
+                            product.isAvailable
+                              ? 'text-[#065F46]'
+                              : 'text-[#9A3412]',
+                          ].join(' ')}
+                        >
+                          {product.isAvailable ? 'Activo' : 'Agotado'}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditForm(product)}
+                          className="p-1.5 rounded text-[#575653] hover:text-[#141413] hover:bg-[#F3F1EC] cursor-pointer"
+                          title="Editar"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(product)}
+                          className="p-1.5 rounded text-[#575653] hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                          title="Eliminar"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
-      )}
-
-      {/* Modal Editar Producto */}
-      {productToEdit && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                  <Edit2 className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 text-lg">Editar Plato / Precio</h3>
-                  <p className="text-xs text-slate-500">Actualiza los datos del plato en Supabase</p>
-                </div>
-              </div>
+        ) : (
+          <div className="py-14 text-center space-y-3 px-4">
+            <Package className="w-8 h-8 text-[#8A8884] mx-auto" />
+            <div>
+              <p className="text-sm font-semibold text-[#141413]">
+                {products.length === 0
+                  ? `Tu catálogo aún no tiene ${profile.itemPlural.toLowerCase()}`
+                  : 'Ningún elemento coincide con el filtro actual'}
+              </p>
+              <p className="text-xs text-[#575653] mt-1">
+                {products.length === 0
+                  ? 'Agrega tus primeros ítems o impórtalos por CSV para que tu agente cotice con precios exactos.'
+                  : 'Prueba limpiando el buscador o seleccionando todas las categorías.'}
+              </p>
             </div>
-
-            <form onSubmit={handleSaveEdit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nombre del Plato / Bebida
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editForm.name}
-                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Precio (COP)
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    value={editForm.price}
-                    onChange={(e) => setEditForm({ ...editForm, price: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Categoría
-                  </label>
-                  <select
-                    value={editForm.category}
-                    onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-                  >
-                    <option value="Parrilla & Carnes">Parrilla & Carnes</option>
-                    <option value="Platos Típicos">Platos Típicos</option>
-                    <option value="Pescados & Mariscos">Pescados & Mariscos</option>
-                    <option value="Para Compartir">Para Compartir</option>
-                    <option value="Bebidas">Bebidas</option>
-                    <option value="Postres">Postres</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  SKU (Código Interno)
-                </label>
-                <input
-                  type="text"
-                  value={editForm.sku}
-                  onChange={(e) => setEditForm({ ...editForm, sku: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Descripción e Ingredientes
-                </label>
-                <textarea
-                  rows={2}
-                  value={editForm.description}
-                  onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                  className="w-full p-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              {/* Disponibilidad Switch */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                <div>
-                  <div className="text-xs font-bold text-slate-800">Disponibilidad en Vivo</div>
-                  <div className="text-[11px] text-slate-500">
-                    {editForm.isAvailable ? 'Disponible para ordenar' : 'Marcado como agotado'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditForm({ ...editForm, isAvailable: !editForm.isAvailable })}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-all border ${
-                    editForm.isAvailable
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-rose-50 text-rose-700 border-rose-200'
-                  }`}
-                >
-                  {editForm.isAvailable ? 'Disponible' : 'Agotado'}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3">
-                <button
-                  type="button"
-                  disabled={isUpdating}
-                  onClick={() => setProductToEdit(null)}
-                  className="px-4 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isUpdating}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm disabled:opacity-50"
-                >
-                  {isUpdating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" /> Guardando...
-                    </>
-                  ) : (
-                    'Actualizar Plato'
-                  )}
-                </button>
-              </div>
-            </form>
+            {products.length === 0 && (
+              <Button variant="primary" size="sm" onClick={openCreateForm}>
+                Agregar primer {profile.itemSingular.toLowerCase()}
+              </Button>
+            )}
           </div>
-        </div>
-      )}
-
-      {/* Modal Confirmar Eliminación */}
-      {productToDelete && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-            <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600 mb-4">
-              <AlertTriangle className="w-6 h-6" />
-            </div>
-
-            <h3 className="font-bold text-slate-900 text-lg mb-2">
-              ¿Eliminar plato del menú?
-            </h3>
-            
-            <p className="text-sm text-slate-600 leading-relaxed mb-4">
-              Estás a punto de eliminar <span className="font-semibold text-slate-900">&quot;{productToDelete.name}&quot;</span> ({productToDelete.sku}).
-            </p>
-
-            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs mb-6">
-              ⚠️ <strong>Impacto en agilizio:</strong> El agente dejará de ofrecer este plato de inmediato en WhatsApp y en el simulador.
-            </div>
-
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => setProductToDelete(null)}
-                className="px-4 py-2.5 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={handleConfirmDelete}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm shadow-sm transition-colors disabled:opacity-50"
-              >
-                {isDeleting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Eliminando...
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-4 h-4" />
-                    Sí, Eliminar
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

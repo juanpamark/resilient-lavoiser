@@ -1,199 +1,204 @@
 import React from 'react';
 import Link from 'next/link';
+import { ArrowRight, ExternalLink } from 'lucide-react';
 import {
-  Building2,
-  MessageSquare,
-  ShoppingBag,
-  Cpu,
-  ArrowUpRight,
-  TrendingUp,
-  CheckCircle2,
-  ExternalLink,
-} from 'lucide-react';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+  getPlatformOverviewAction,
+  impersonateBusinessAction,
+} from '@/lib/actions/platform.actions';
+import { getIndustryProfile } from '@/lib/industry-dictionary';
+import { StatusPill } from '@/components/ui/status-pill';
 
-export default function PlatformDashboardPage() {
-  const stats = [
-    {
-      title: 'Inquilinos Activos',
-      value: '3',
-      subtext: '+1 este mes',
-      icon: Building2,
-      color: 'text-blue-600',
-      bg: 'bg-blue-50',
-    },
-    {
-      title: 'Conversaciones Totales',
-      value: '1,420',
-      subtext: '94% gestionadas por IA',
-      icon: MessageSquare,
-      color: 'text-emerald-600',
-      bg: 'bg-emerald-50',
-    },
-    {
-      title: 'Pedidos Generados',
-      value: '384',
-      subtext: '$12,850,000 COP en ventas',
-      icon: ShoppingBag,
-      color: 'text-purple-600',
-      bg: 'bg-purple-50',
-    },
-    {
-      title: 'Tokens de IA Consumidos',
-      value: '485.6K',
-      subtext: 'Gemini 2.5 Flash ($0.038 USD)',
-      icon: Cpu,
-      color: 'text-amber-600',
-      bg: 'bg-amber-50',
-    },
-  ];
+export const dynamic = 'force-dynamic';
 
-  const businesses = [
-    {
-      id: '018f3a5b-0001-7000-8000-000000000001',
-      name: 'Restaurante Gourmet La Casona',
-      industry: 'Gastronomía / Restaurante',
-      status: 'active',
-      plan: 'Pro Agency',
-      whatsappPhone: '+57 300 999 8877',
-      wabaStatus: 'connected',
-      conversationsCount: 840,
-    },
-    {
-      id: '018f3a5b-0002-7000-8000-000000000002',
-      name: 'Clínica Odontológica Sonrisas',
-      industry: 'Salud / Citas Médicas',
-      status: 'active',
-      plan: 'Growth',
-      whatsappPhone: '+57 310 444 3322',
-      wabaStatus: 'connected',
-      conversationsCount: 460,
-    },
-    {
-      id: '018f3a5b-0003-7000-8000-000000000003',
-      name: 'Inmobiliaria Hábitat Premium',
-      industry: 'Bienes Raíces',
-      status: 'onboarding',
-      plan: 'Trial',
-      whatsappPhone: 'Pendiente registro',
-      wabaStatus: 'pending',
-      conversationsCount: 120,
-    },
-  ];
+export default async function PlatformDashboardPage() {
+  const res = await getPlatformOverviewAction();
+
+  if (!res.success || !res.data) {
+    return (
+      <div className="max-w-5xl mx-auto p-6">
+        <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-xs text-red-800">
+          {res.error || 'No se pudo cargar el resumen de plataforma.'}
+        </div>
+      </div>
+    );
+  }
+
+  const { kpis, businesses, recentAuditLogs } = res.data;
 
   return (
-    <div className="p-8 space-y-8 max-w-7xl mx-auto w-full">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="max-w-6xl mx-auto p-6 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Resumen General de la Plataforma
-          </h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Supervisión global de empresas clientes, agentes de IA y canales WhatsApp.
+          <h1 className="text-xl font-semibold tracking-tight text-[#141413]">
+            Resumen Global de Agencia
+          </h1>
+          <p className="text-xs text-[#575653] mt-0.5">
+            Control multi-tenant en tiempo real sobre todos los negocios operando en Agilizio.
           </p>
         </div>
+
         <Link
           href="/platform/businesses"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium shadow-sm hover:bg-blue-700 transition-colors"
+          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-[#0F291E] hover:bg-[#163829] text-white text-xs font-medium transition-colors"
         >
-          <Building2 className="w-4 h-4" />
-          Administrar Inquilinos
+          Gestionar negocios
+          <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
 
-      {/* KPI Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-        {stats.map((stat, idx) => {
-          const Icon = stat.icon;
-          return (
-            <Card key={idx}>
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                    {stat.title}
-                  </span>
-                  <div className={`p-2.5 rounded-xl ${stat.bg} ${stat.color}`}>
-                    <Icon className="w-5 h-5" />
-                  </div>
-                </div>
-                <div className="mt-4">
-                  <div className="text-2xl font-bold text-slate-900">{stat.value}</div>
-                  <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">
-                    <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{stat.subtext}</span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
-
-      {/* Tenants Table Card */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between w-full">
-            <div>
-              <CardTitle>Inquilinos Activos (Businesses)</CardTitle>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Empresas con agentes de IA aprovisionados y canales WhatsApp vinculados.
-              </p>
-            </div>
-            <Link
-              href="/platform/businesses"
-              className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1"
-            >
-              Ver todos <ArrowUpRight className="w-3.5 h-3.5" />
-            </Link>
+      {/* KPI Strip */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+          <span className="text-xs text-[#575653]">Negocios activos</span>
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-semibold metric-mono text-[#141413]">
+              {kpis.activeBusinesses}
+            </span>
+            <span className="text-[11px] text-[#065F46] font-mono metric-mono">
+              {kpis.connectedWhatsAppCount} con WABA
+            </span>
           </div>
-        </CardHeader>
+        </div>
+
+        <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+          <span className="text-xs text-[#575653]">Conversaciones globales</span>
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-semibold metric-mono text-[#141413]">
+              {kpis.totalConversations.toLocaleString('es-CO')}
+            </span>
+            <span className="text-[11px] text-[#065F46] font-mono metric-mono">
+              {kpis.avgAutomationRatePct}% IA
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+          <span className="text-xs text-[#575653]">GMV procesado (COP)</span>
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-semibold metric-mono text-[#141413]">
+              ${Math.round(kpis.totalGmvCop).toLocaleString('es-CO')}
+            </span>
+            <span className="text-[11px] text-[#575653] font-mono metric-mono">
+              {kpis.totalOrdersConfirmed} órdenes
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+          <span className="text-xs text-[#575653]">Costo IA este mes</span>
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-semibold metric-mono text-[#141413]">
+              ${kpis.monthlyAiCostUsd.toFixed(4)}
+            </span>
+            <span className="text-[11px] text-[#575653] font-mono metric-mono">
+              {kpis.monthlyTokensUsed.toLocaleString('es-CO')} tok
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Tenants Quick Table */}
+      <section className="rounded-xl border border-[#E8E6DF] bg-white overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#E8E6DF] flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[#141413]">
+            Cartera de negocios ({businesses.length})
+          </h2>
+          <Link
+            href="/platform/businesses"
+            className="text-xs font-medium text-[#0F291E] hover:underline"
+          >
+            Provisionar nuevo negocio
+          </Link>
+        </div>
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-100 text-xs uppercase">
-              <tr>
-                <th className="px-6 py-3">Empresa</th>
-                <th className="px-6 py-3">Sector</th>
-                <th className="px-6 py-3">Plan</th>
-                <th className="px-6 py-3">WhatsApp Conectado</th>
-                <th className="px-6 py-3">Conversaciones</th>
-                <th className="px-6 py-3 text-right">Acciones</th>
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-[#E8E6DF] bg-[#FAF8F5] text-[11px] text-[#575653]">
+                <th className="py-2.5 px-4">Negocio</th>
+                <th className="py-2.5 px-3">Vertical</th>
+                <th className="py-2.5 px-3">WhatsApp</th>
+                <th className="py-2.5 px-3 text-right">Catálogo</th>
+                <th className="py-2.5 px-3 text-right">Conversaciones</th>
+                <th className="py-2.5 px-4 text-right">Acceso</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
-              {businesses.map((biz) => (
-                <tr key={biz.id} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="px-6 py-4 font-semibold text-slate-900">
-                    {biz.name}
-                  </td>
-                  <td className="px-6 py-4 text-slate-600">{biz.industry}</td>
-                  <td className="px-6 py-4">
-                    <Badge variant="purple">{biz.plan}</Badge>
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                      <span className="text-xs font-medium text-slate-700">{biz.whatsappPhone}</span>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 font-medium text-slate-900">
-                    {biz.conversationsCount}
-                  </td>
-                  <td className="px-6 py-4 text-right">
-                    <Link
-                      href="/business/dashboard"
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800"
-                    >
-                      Impersonar <ExternalLink className="w-3 h-3" />
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+            <tbody className="divide-y divide-[#E8E6DF]">
+              {businesses.map(biz => {
+                const prof = getIndustryProfile(biz.industry);
+                return (
+                  <tr key={biz.id} className="hover:bg-[#FAF8F5]/70">
+                    <td className="py-3 px-4">
+                      <p className="font-semibold text-[#141413]">{biz.name}</p>
+                      <p className="text-[11px] font-mono text-[#8A8884]">
+                        /menu/{biz.slug} · {biz.planTier}
+                      </p>
+                    </td>
+                    <td className="py-3 px-3 text-[#575653]">{prof.shortLabel}</td>
+                    <td className="py-3 px-3">
+                      <StatusPill
+                        status={biz.whatsappConnected ? 'ai_active' : 'neutral'}
+                        label={biz.whatsappConnected ? 'Conectado' : 'Sin canal'}
+                      />
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono metric-mono">
+                      {biz.productsCount}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono metric-mono">
+                      {biz.totalConversations}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <form
+                        action={impersonateBusinessAction.bind(null, biz.id)}
+                        className="inline-block"
+                      >
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#D5D2C8] bg-white hover:bg-[#FAF8F5] text-xs font-medium text-[#141413] cursor-pointer"
+                        >
+                          Entrar al panel
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </form>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
-      </Card>
+      </section>
+
+      {/* Audit Log */}
+      <section className="rounded-xl border border-[#E8E6DF] bg-white p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-[#141413]">
+          Auditoría reciente (`audit_logs`)
+        </h2>
+        {recentAuditLogs.length > 0 ? (
+          <div className="divide-y divide-[#E8E6DF] text-xs">
+            {recentAuditLogs.map(log => (
+              <div
+                key={log.id}
+                className="py-2 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <span className="font-mono text-[11px] font-semibold text-[#0F291E] mr-2">
+                    {log.action}
+                  </span>
+                  <span className="text-[#575653]">{log.businessName}</span>
+                </div>
+                <span className="font-mono metric-mono text-[11px] text-[#8A8884] shrink-0">
+                  {new Date(log.createdAt).toLocaleString('es-CO')}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-[#8A8884]">
+            Aún no se han registrado eventos de auditoría administrativa.
+          </p>
+        )}
+      </section>
     </div>
   );
 }

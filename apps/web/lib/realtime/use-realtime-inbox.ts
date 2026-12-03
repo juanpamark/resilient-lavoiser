@@ -20,7 +20,7 @@ export interface UseRealtimeInboxOptions {
 
 export function useRealtimeInbox({
   businessId,
-  operatorEmail = 'operador@lacasona.com',
+  operatorEmail = 'operador@agilizio.com',
   activeConversationId,
   onNewMessage,
   onConversationUpdate,

@@ -1,7 +1,11 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
 import { getPublicMenuAction } from '@/lib/actions/catalog.actions';
+import { getIndustryProfile } from '@/lib/industry-dictionary';
 import PublicMenuClient from './public-menu-client';
+
+export const dynamic = 'force-dynamic';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -10,11 +14,19 @@ interface PageProps {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
   const res = await getPublicMenuAction(slug);
-  const name = res.data?.business.name || 'Restaurante Santa Cruz';
 
+  if (!res.success || !res.data) {
+    return {
+      title: 'Catálogo no encontrado — Agilizio',
+    };
+  }
+
+  const profile = getIndustryProfile(res.data.business.industry);
   return {
-    title: `Menú Digital & Carta Oficial — ${name}`,
-    description: `Consulta la carta en tiempo real, platos a la brasa, carnes maduradas y disponibilidad al instante en ${name}.`,
+    title: `${profile.publicCatalogLabel} — ${res.data.business.name}`,
+    description:
+      res.data.business.description ||
+      `Consulta disponibilidad y precios actualizados de ${res.data.business.name}.`,
   };
 }
 
@@ -22,26 +34,9 @@ export default async function PublicMenuPage({ params }: PageProps) {
   const { slug } = await params;
   const res = await getPublicMenuAction(slug);
 
-  const fallbackData = {
-    business: {
-      id: '00000000-0000-0000-0000-000000000001',
-      name: 'Restaurante Santa Cruz',
-      description: 'Especialistas en carnes a la brasa, cortes madurados, gastronomía típica y eventos familiares.',
-      location: {
-        address: 'Sede Campestre Km 4 Vía Principal',
-        city: 'Santa Cruz',
-        country: 'Colombia',
-        phone: '+57 300 123 4567',
-      },
-      business_hours: {
-        schedule: 'Todos los días de 11:30 AM a 8:30 PM',
-      },
-    },
-    categories: ['Parrilla & Carnes', 'Platos Típicos', 'Pescados & Mariscos', 'Para Compartir', 'Bebidas'],
-    products: [],
-  };
+  if (!res.success || !res.data) {
+    notFound();
+  }
 
-  const menuData = res.success && res.data ? res.data : fallbackData;
-
-  return <PublicMenuClient menuData={menuData} slug={slug} />;
+  return <PublicMenuClient menuData={res.data} />;
 }

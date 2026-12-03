@@ -1,6 +1,6 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { type NextRequest, NextResponse } from 'next/server';
-import type { CustomJwtPayload } from '@platform/core';
+import type { BusinessRole, CustomJwtPayload } from '@platform/core';
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -9,8 +9,12 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return { supabaseResponse, user: null, claims: null };
+  }
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
     cookies: {
@@ -29,38 +33,51 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  // IMPORTANT: Use getUser() instead of getSession() as recommended by Supabase Auth security guidelines
   const {
     data: { user },
-  } = await (supabase.auth as any).getUser();
+  } = await supabase.auth.getUser();
 
-  // If user is authenticated, inspect access token payload to read custom claims
   let claims: CustomJwtPayload | null = null;
   if (user) {
-    const { data: sessionData } = await (supabase.auth as any).getSession();
+    const { data: sessionData } = await supabase.auth.getSession();
     if (sessionData.session?.access_token) {
       try {
         const payloadBase64 = sessionData.session.access_token.split('.')[1];
         if (payloadBase64) {
-          const decodedJson = Buffer.from(payloadBase64, 'base64').toString('utf-8');
-          claims = JSON.parse(decodedJson) as any;
+          const decodedJson = Buffer.from(payloadBase64, 'base64url').toString('utf-8');
+          claims = JSON.parse(decodedJson) as CustomJwtPayload;
         }
       } catch {
         claims = null;
       }
     }
 
-    // Resilience Fallback 1: Resolve is_platform_admin across JWT, metadata, and master admin email
-    const isPlatformAdmin =
-      Boolean(claims?.is_platform_admin) ||
-      Boolean((claims as any)?.app_metadata?.is_platform_admin) ||
-      Boolean(user.app_metadata?.is_platform_admin) ||
-      Boolean(user.user_metadata?.is_platform_admin) ||
-      user.email?.toLowerCase() === 'admin@agilizio.com';
+    // SECURITY: Never read user.user_metadata for authorization (it is client-editable).
+    const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
+    let isPlatformAdmin =
+      Boolean(claims?.is_platform_admin) || Boolean(appMeta.is_platform_admin);
 
-    // Resilience Fallback 2: Check database for active tenant membership if business_id missing in token
-    let businessId = claims?.business_id;
-    let userRole = claims?.user_role || (isPlatformAdmin ? 'owner' : 'staff');
+    if (!isPlatformAdmin) {
+      try {
+        const { data: pa } = await supabase
+          .from('platform_admins')
+          .select('user_id')
+          .eq('user_id', user.id)
+          .maybeSingle();
+        if (pa?.user_id) {
+          isPlatformAdmin = true;
+        }
+      } catch {
+        // Ignore network error
+      }
+    }
+
+    let businessId =
+      claims?.business_id ||
+      (typeof appMeta.business_id === 'string' ? appMeta.business_id : undefined);
+    let userRole: BusinessRole =
+      claims?.user_role ||
+      (typeof appMeta.user_role === 'string' ? (appMeta.user_role as BusinessRole) : isPlatformAdmin ? 'owner' : 'staff');
 
     if (!businessId) {
       try {
@@ -75,10 +92,10 @@ export async function updateSession(request: NextRequest) {
 
         if (member?.business_id) {
           businessId = member.business_id;
-          userRole = member.role;
+          userRole = member.role as BusinessRole;
         }
       } catch {
-        // Fallback gracefully if network/table query fails
+        // Ignore network error
       }
     }
 
@@ -89,7 +106,7 @@ export async function updateSession(request: NextRequest) {
       is_platform_admin: isPlatformAdmin,
       business_id: businessId,
       user_role: userRole,
-    } as CustomJwtPayload;
+    };
   }
 
   return { supabaseResponse, user, claims };

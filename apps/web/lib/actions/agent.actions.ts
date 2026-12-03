@@ -1,19 +1,34 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { createClient } from '../supabase/server';
-import type { CustomJwtPayload, IndustryType } from '@platform/core';
+import { requireTenantContext } from '../supabase/auth-context';
+import { getIndustryProfile } from '../industry-dictionary';
+import { DEFAULT_AGENT_NAME, type IndustryType } from '@platform/core';
+
+export interface AgentFaqEntry {
+  question: string;
+  answer: string;
+}
 
 export interface AgentConfigPayload {
-  selectedIndustry?: IndustryType;
+  agentName: string;
+  selectedIndustry: IndustryType;
   tone: string;
   language: string;
   systemInstructions: string;
-  faqs: Array<{ q: string; a: string }>;
-  fewShots?: Array<{ user: string; assistant: string }>;
+  overview: string;
+  faqs: AgentFaqEntry[];
+  fewShots: Array<{ user: string; assistant: string }>;
   returnPolicy: string;
   cancellationPolicy: string;
+  deliveryWindow?: string;
+  deliveryFee?: number;
+  minimumOrder?: number;
+  humanHandoffTrigger: string;
+  outOfHoursBehavior: 'bot_responds' | 'collect_info' | 'silent';
   enabledTools: string[];
+  model: string;
+  thinkingLevel: 'low' | 'medium' | 'high';
 }
 
 export interface ActionResult<T = unknown> {
@@ -22,109 +37,66 @@ export interface ActionResult<T = unknown> {
   error?: string;
 }
 
-/**
- * Resolves current user and business ID from session
- */
-async function resolveAuthContext() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await (supabase.auth as any).getUser();
+const DEFAULT_ENABLED_TOOLS = [
+  'get_business_information',
+  'search_products',
+  'get_product_details',
+  'calculate_order',
+  'create_order',
+  'check_availability',
+  'book_appointment',
+  'search_knowledge',
+  'transfer_to_human',
+];
 
-  let businessId: string | null = null;
-  let isPlatformAdmin = false;
-
-  if (user) {
-    const { data: sessionData } = await (supabase.auth as any).getSession();
-    if (sessionData.session?.access_token) {
-      try {
-        const payloadBase64 = sessionData.session.access_token.split('.')[1];
-        if (payloadBase64) {
-          const decoded = JSON.parse(
-            Buffer.from(payloadBase64, 'base64').toString('utf-8')
-          ) as CustomJwtPayload;
-          businessId = decoded.business_id || null;
-          isPlatformAdmin = !!decoded.is_platform_admin;
-        }
-      } catch {
-        // Fallback
-      }
-    }
-
-    if (!businessId) {
-      const { data: membership } = await supabase
-        .from('memberships')
-        .select('business_id')
-        .eq('user_id', user.id)
-        .eq('is_active', true)
-        .maybeSingle();
-
-      if (membership?.business_id) {
-        businessId = membership.business_id;
-      }
-    }
-  }
-
-  if (!businessId) {
-    businessId = '00000000-0000-0000-0000-000000000001';
-  }
-
-  return { supabase, user, businessId, isPlatformAdmin };
-}
-
-/**
- * Fetches the active agent and its configuration for the current business.
- */
-export async function getAgentConfigAction(): Promise<ActionResult<{
-  businessName: string;
-  agentId: string;
-  config: AgentConfigPayload;
-}>> {
+export async function getAgentConfigAction(): Promise<
+  ActionResult<{
+    businessId: string;
+    businessName: string;
+    businessSlug: string;
+    agentId: string;
+    version: number;
+    config: AgentConfigPayload;
+  }>
+> {
   try {
-    const { supabase, businessId } = await resolveAuthContext();
+    const ctx = await requireTenantContext();
+    const profile = getIndustryProfile(ctx.industry);
 
-    // 1. Fetch business name
-    const { data: biz } = await supabase
-      .from('businesses')
-      .select('name')
-      .eq('id', businessId)
-      .maybeSingle();
-
-    const businessName = biz?.name || 'Restaurante Santa Cruz';
-
-    // 2. Fetch or create agent for this business
-    let { data: agent } = await supabase
+    // 1. Fetch or create primary agent for this tenant
+    let { data: agent } = await ctx.db
       .from('agents')
-      .select('id, name')
-      .eq('business_id', businessId)
+      .select('id, name, status')
+      .eq('business_id', ctx.businessId)
+      .order('created_at', { ascending: true })
       .limit(1)
       .maybeSingle();
 
     if (!agent) {
-      const { data: newAgent, error: createAgentError } = await supabase
+      const { data: createdAgent, error: createErr } = await ctx.db
         .from('agents')
         .insert({
-          business_id: businessId,
-          name: `agilizio — ${businessName}`,
+          business_id: ctx.businessId,
+          name: `${DEFAULT_AGENT_NAME} · ${ctx.businessName}`,
           status: 'active',
         })
-        .select('id, name')
+        .select('id, name, status')
         .single();
 
-      if (createAgentError) {
-        console.error('[getAgentConfigAction] Error creating agent:', createAgentError);
-      } else {
-        agent = newAgent;
+      if (createErr || !createdAgent) {
+        return {
+          success: false,
+          error: createErr?.message || 'No fue posible inicializar el agente del negocio.',
+        };
       }
+      agent = createdAgent;
     }
 
-    const agentId = agent?.id || 'agent_demo_01';
-
-    // 3. Fetch latest active configuration
-    let { data: configRow } = await supabase
+    // 2. Fetch active agent_configs row
+    const { data: configRow } = await ctx.db
       .from('agent_configs')
       .select('*')
-      .eq('agent_id', agentId)
+      .eq('agent_id', agent.id)
       .eq('is_active', true)
       .order('version', { ascending: false })
       .limit(1)
@@ -132,171 +104,239 @@ export async function getAgentConfigAction(): Promise<ActionResult<{
 
     if (configRow) {
       const personality = configRow.personality || {};
-      const context = configRow.business_context || {};
+      const bContext = configRow.business_context || {};
       const policies = configRow.policies || {};
-      const tools = Array.isArray(configRow.enabled_tools) ? configRow.enabled_tools : [];
+      const modelCfg = configRow.model_config || {};
+
+      const normalizedFaqs: AgentFaqEntry[] = Array.isArray(bContext.faq)
+        ? bContext.faq
+            .map((f: any) => ({
+              question: String(f?.question ?? f?.q ?? '').trim(),
+              answer: String(f?.answer ?? f?.a ?? '').trim(),
+            }))
+            .filter((f: AgentFaqEntry) => f.question.length > 0 || f.answer.length > 0)
+        : [];
+
+      const normalizedFewShots = Array.isArray(configRow.few_shot_examples)
+        ? configRow.few_shot_examples
+        : Array.isArray(bContext.few_shots)
+          ? bContext.few_shots
+          : [];
+
+      const rawModel = String(modelCfg.model || 'gemini-4-hydrogen');
+      const resolvedModel =
+        rawModel === 'gemini-3.5-flash-lite' || rawModel === 'gemini-4-hydrogen'
+          ? rawModel
+          : 'gemini-4-hydrogen';
 
       return {
         success: true,
         data: {
-          businessName,
-          agentId,
+          businessId: ctx.businessId,
+          businessName: ctx.businessName,
+          businessSlug: ctx.businessSlug,
+          agentId: agent.id,
+          version: configRow.version || 1,
           config: {
-            tone: personality.tone || 'amable y profesional',
-            language: personality.language || 'es-CO (Español Colombia)',
-            systemInstructions: configRow.system_instructions || '',
-            faqs: Array.isArray(context.faq) ? context.faq : [],
-            fewShots: Array.isArray(context.few_shots) ? context.few_shots : [],
+            agentName: agent.name || DEFAULT_AGENT_NAME,
+            selectedIndustry:
+              (configRow.industry as IndustryType) || ctx.industry || 'food_and_beverage',
+            tone: personality.tone || profile.defaultTone,
+            language: personality.language || 'es-CO',
+            systemInstructions:
+              configRow.system_instructions ||
+              profile.defaultSystemInstructions(ctx.businessName),
+            overview: bContext.overview || '',
+            faqs: normalizedFaqs,
+            fewShots: normalizedFewShots,
             returnPolicy: policies.return_policy || '',
             cancellationPolicy: policies.cancellation_policy || '',
-            enabledTools: tools,
+            deliveryWindow: policies.delivery_window || '',
+            deliveryFee:
+              policies.delivery_fee !== undefined ? Number(policies.delivery_fee) : undefined,
+            minimumOrder:
+              policies.minimum_order !== undefined ? Number(policies.minimum_order) : undefined,
+            humanHandoffTrigger:
+              configRow.human_handoff_trigger ||
+              'Solicitud explícita de asesor humano o caso fuera de políticas',
+            outOfHoursBehavior: configRow.out_of_hours_behavior || 'bot_responds',
+            enabledTools:
+              Array.isArray(configRow.enabled_tools) && configRow.enabled_tools.length > 0
+                ? configRow.enabled_tools
+                : DEFAULT_ENABLED_TOOLS,
+            model: resolvedModel,
+            thinkingLevel:
+              modelCfg.thinkingLevel === 'medium' || modelCfg.thinkingLevel === 'high'
+                ? modelCfg.thinkingLevel
+                : 'low',
           },
         },
       };
     }
 
-    // Default configuration if no row exists in DB
+    // Fresh default configuration for a newly provisioned tenant (zero hardcoded Santa Cruz text)
     return {
       success: true,
       data: {
-        businessName,
-        agentId,
+        businessId: ctx.businessId,
+        businessName: ctx.businessName,
+        businessSlug: ctx.businessSlug,
+        agentId: agent.id,
+        version: 1,
         config: {
-          tone: 'amable, cálido, anfitrión y profesional',
-          language: 'es-CO (Español Colombia)',
-          systemInstructions:
-            'Eres "agilizio", el asistente virtual y anfitrión oficial de Restaurante Santa Cruz por WhatsApp. Tu misión es brindar una cálida bienvenida a los comensales, detallar los platos de nuestra parrilla campesina, cortes madurados a la brasa y comida típica colombiana, gestionar reservas de mesas para eventos familiares o fines de semana, tomar pedidos a domicilio con exactitud matemática y responder con orgullo sobre nuestra sazón campestre.',
-          faqs: [
-            {
-              q: '¿Cómo puedo reservar una mesa para el fin de semana o un evento familiar?',
-              a: '¡Con gusto agendamos tu reserva! Indícanos la fecha, hora de llegada y cuántas personas te acompañarán. Para grupos de más de 8 personas te recomendamos reservar con al menos 24 horas de antelación.',
-            },
-            {
-              q: '¿Tienen servicio a domicilio y en qué horarios?',
-              a: 'Sí, despachamos domicilios todos los días de 11:30 AM a 8:30 PM. El tiempo estimado de entrega es de 35 a 45 minutos.',
-            },
-            {
-              q: '¿Qué medios de pago reciben?',
-              a: 'Aceptamos transferencias por Nequi, Daviplata, Bancolombia, pago contraentrega en efectivo y datáfono para tarjetas débito o crédito.',
-            },
-            {
-              q: '¿Tienen parqueadero y zona campestre o para niños?',
-              a: 'Sí, contamos con amplio parqueadero privado y vigilado sin costo para nuestros comensales, amplias áreas verdes y juegos infantiles.',
-            },
-          ],
+          agentName: agent.name || `${DEFAULT_AGENT_NAME} · ${ctx.businessName}`,
+          selectedIndustry: ctx.industry,
+          tone: profile.defaultTone,
+          language: 'es-CO',
+          systemInstructions: profile.defaultSystemInstructions(ctx.businessName),
+          overview: '',
+          faqs: [],
           fewShots: [],
-          returnPolicy:
-            'En domicilios garantizamos la calidad y temperatura de nuestros platos. Ante cualquier inconveniente en la entrega, ofrecemos reposición inmediata sin costo.',
-          cancellationPolicy:
-            'Para reservas de mesa, puedes reagendar o cancelar sin costo hasta 2 horas antes de la hora acordada.',
-          enabledTools: [
-            'search_products',
-            'calculate_order',
-            'create_order',
-            'check_availability',
-            'book_appointment',
-            'get_business_information',
-            'transfer_to_human',
-          ],
+          returnPolicy: '',
+          cancellationPolicy: '',
+          deliveryWindow: '',
+          humanHandoffTrigger:
+            'Solicitud explícita de hablar con una persona o reclamo sensible',
+          outOfHoursBehavior: 'bot_responds',
+          enabledTools: DEFAULT_ENABLED_TOOLS,
+          model: 'gemini-4-hydrogen',
+          thinkingLevel: 'low',
         },
       },
     };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Error al obtener configuración del agente';
+    const message =
+      err instanceof Error ? err.message : 'Error al obtener configuración del agente';
     return { success: false, error: message };
   }
 }
 
-/**
- * Saves or updates the agent configuration for the current business in Supabase.
- */
-export async function saveAgentConfigAction(payload: AgentConfigPayload): Promise<ActionResult> {
+export async function saveAgentConfigAction(
+  payload: AgentConfigPayload
+): Promise<ActionResult<{ version: number }>> {
   try {
-    const { supabase, businessId } = await resolveAuthContext();
+    const ctx = await requireTenantContext();
 
-    // 1. Fetch or create agent
-    let { data: agent } = await supabase
+    // Update tenant's industry if changed by owner/admin
+    if (payload.selectedIndustry && payload.selectedIndustry !== ctx.industry) {
+      await ctx.db
+        .from('businesses')
+        .update({ industry: payload.selectedIndustry })
+        .eq('id', ctx.businessId);
+    }
+
+    let { data: agent } = await ctx.db
       .from('agents')
-      .select('id')
-      .eq('business_id', businessId)
+      .select('id, name')
+      .eq('business_id', ctx.businessId)
+      .order('created_at', { ascending: true })
       .limit(1)
       .maybeSingle();
 
     if (!agent) {
-      const { data: newAgent, error: createAgentError } = await supabase
+      const { data: created, error: agentErr } = await ctx.db
         .from('agents')
         .insert({
-          business_id: businessId,
-          name: 'agilizio — Agente Inteligente',
+          business_id: ctx.businessId,
+          name: payload.agentName?.trim() || `${DEFAULT_AGENT_NAME} · ${ctx.businessName}`,
           status: 'active',
         })
-        .select('id')
+        .select('id, name')
         .single();
 
-      if (createAgentError) {
-        return { success: false, error: createAgentError.message };
+      if (agentErr || !created) {
+        return { success: false, error: agentErr?.message || 'Error creando el agente.' };
       }
-      agent = newAgent;
+      agent = created;
+    } else if (payload.agentName && payload.agentName.trim() !== agent.name) {
+      await ctx.db
+        .from('agents')
+        .update({ name: payload.agentName.trim() })
+        .eq('id', agent.id)
+        .eq('business_id', ctx.businessId);
     }
 
-    const agentId = agent.id;
-
-    // 2. Fetch current latest version
-    const { data: latestConfig } = await supabase
+    const { data: latestConfig } = await ctx.db
       .from('agent_configs')
       .select('version')
-      .eq('agent_id', agentId)
+      .eq('agent_id', agent.id)
       .order('version', { ascending: false })
       .limit(1)
       .maybeSingle();
 
     const nextVersion = (latestConfig?.version || 0) + 1;
 
-    // Deactivate previous versions
-    await supabase
+    // Deactivate previous active config before inserting new version (satisfies uq_agent_configs_one_active)
+    await ctx.db
       .from('agent_configs')
       .update({ is_active: false })
-      .eq('agent_id', agentId);
+      .eq('agent_id', agent.id)
+      .eq('is_active', true);
 
-    // 3. Insert new version
-    const { error: insertError } = await supabase
-      .from('agent_configs')
-      .insert({
-        agent_id: agentId,
-        version: nextVersion,
-        system_instructions: payload.systemInstructions,
-        personality: {
-          tone: payload.tone,
-          language: payload.language,
-        },
-        business_context: {
-          faq: payload.faqs,
-          few_shots: payload.fewShots || [],
-        },
-        policies: {
-          return_policy: payload.returnPolicy,
-          cancellation_policy: payload.cancellationPolicy,
-        },
-        enabled_tools: payload.enabledTools,
-        model_config: {
-          provider: 'gemini',
-          model: 'gemini-3.5-flash',
-          temperature: 0.7,
-        },
-        out_of_hours_behavior: 'bot_responds',
-        human_handoff_trigger: 'Solicitud explícita de hablar con un encargado o quejas complejas',
-        is_active: true,
-      });
+    const cleanFaqs = (payload.faqs || [])
+      .map(f => ({
+        question: (f.question || '').trim(),
+        answer: (f.answer || '').trim(),
+      }))
+      .filter(f => f.question.length > 0 && f.answer.length > 0);
+
+    const cleanFewShots = (payload.fewShots || [])
+      .map(ex => ({
+        user: (ex.user || '').trim(),
+        assistant: (ex.assistant || '').trim(),
+      }))
+      .filter(ex => ex.user.length > 0 && ex.assistant.length > 0);
+
+    const { error: insertError } = await ctx.db.from('agent_configs').insert({
+      agent_id: agent.id,
+      version: nextVersion,
+      industry: payload.selectedIndustry || ctx.industry,
+      system_instructions: payload.systemInstructions.trim(),
+      personality: {
+        tone: payload.tone.trim(),
+        language: payload.language.trim() || 'es-CO',
+      },
+      business_context: {
+        overview: payload.overview?.trim() || '',
+        faq: cleanFaqs,
+        few_shots: cleanFewShots,
+      },
+      policies: {
+        return_policy: payload.returnPolicy?.trim() || '',
+        cancellation_policy: payload.cancellationPolicy?.trim() || '',
+        ...(payload.deliveryWindow ? { delivery_window: payload.deliveryWindow.trim() } : {}),
+        ...(payload.deliveryFee !== undefined && !Number.isNaN(Number(payload.deliveryFee))
+          ? { delivery_fee: Number(payload.deliveryFee) }
+          : {}),
+        ...(payload.minimumOrder !== undefined && !Number.isNaN(Number(payload.minimumOrder))
+          ? { minimum_order: Number(payload.minimumOrder) }
+          : {}),
+      },
+      enabled_tools: payload.enabledTools,
+      model_config: {
+        provider: 'gemini',
+        model: payload.model || 'gemini-4-hydrogen',
+        thinkingLevel: payload.thinkingLevel || 'low',
+        maxOutputTokens: 32768,
+      },
+      out_of_hours_behavior: payload.outOfHoursBehavior || 'bot_responds',
+      human_handoff_trigger:
+        payload.humanHandoffTrigger?.trim() ||
+        'Solicitud explícita de hablar con un asesor humano',
+      is_active: true,
+    });
 
     if (insertError) {
-      console.error('[saveAgentConfigAction] Error saving config:', insertError);
       return { success: false, error: insertError.message };
     }
 
     revalidatePath('/business/agent');
-    return { success: true };
+    revalidatePath('/business/dashboard');
+    revalidatePath('/business', 'layout');
+    return { success: true, data: { version: nextVersion } };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Error al guardar la configuración del agente';
+    const message =
+      err instanceof Error ? err.message : 'Error al guardar la configuración del agente';
     return { success: false, error: message };
   }
 }

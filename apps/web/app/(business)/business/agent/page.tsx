@@ -1,669 +1,1039 @@
 'use client';
 
 import * as React from 'react';
+import {
+  Save,
+  Send,
+  RotateCcw,
+  Plus,
+  Trash2,
+  FileText,
+  Sparkles,
+  Wrench,
+  CheckCircle2,
+  AlertCircle,
+  ShieldAlert,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { StatusPill } from '@/components/ui/status-pill';
 import { Switch } from '@/components/ui/switch';
+import { StatusPill } from '@/components/ui/status-pill';
+import {
+  getAgentConfigAction,
+  saveAgentConfigAction,
+  type AgentConfigPayload,
+} from '@/lib/actions/agent.actions';
+import {
+  getKnowledgeDocumentsAction,
+  saveKnowledgeDocumentAction,
+  toggleKnowledgeDocumentAction,
+  deleteKnowledgeDocumentAction,
+  type KnowledgeDocumentSummary,
+  type KnowledgeSourceType,
+} from '@/lib/actions/knowledge.actions';
+import {
+  INDUSTRY_DICTIONARY,
+  getIndustryProfile,
+} from '@/lib/industry-dictionary';
+import type { IndustryType } from '@platform/core';
 
-type HostPersonaId = 'parrillero_calido' | 'sommelier_ejecutivo' | 'cajero_express';
-type DeliveryEstimateWindow = '25 - 35 min' | '35 - 45 min' | '50 - 60 min';
-type MobileViewTab = 'config' | 'simulator';
+type StudioTab = 'identity' | 'knowledge' | 'tools';
 
-interface HostPersonaOption {
-  id: HostPersonaId;
-  title: string;
-  icon: string;
-  brief: string;
-}
-
-interface UpsellRulesConfig {
-  suggestStarters: boolean;
-  askMeatDoneness: boolean;
-  suggestBeveragePairing: boolean;
-  allowTableReservations: boolean;
-}
-
-interface SimulatorMessage {
+interface SimulatorTurn {
   id: string;
-  role: 'customer' | 'agent';
+  role: 'user' | 'assistant';
   text: string;
-  timestamp: string;
+  model?: string;
   latencyMs?: number;
-  executedTools?: string[];
+  tokens?: number;
+  blockedByGuard?: boolean;
+  toolsExecuted?: Array<{
+    name: string;
+    args: Record<string, unknown>;
+    durationMs: number;
+    isError?: boolean;
+  }>;
 }
 
-interface SimulateApiResponse {
-  reply?: string;
-  text?: string;
-  message?: string;
-  latencyMs?: number;
-  toolsUsed?: string[];
-}
-
-const PERSONA_OPTIONS: HostPersonaOption[] = [
+const TOOL_CATALOG: Array<{
+  id: string;
+  label: string;
+  description: string;
+}> = [
   {
-    id: 'parrillero_calido',
-    title: 'Parrillero Cálido',
-    icon: '🔥',
-    brief: 'Cercano, sugiere cortes y guarniciones.',
+    id: 'search_products',
+    label: 'Buscar catálogo en vivo',
+    description: 'Consulta precios oficiales y disponibilidad (86) en Supabase.',
   },
   {
-    id: 'sommelier_ejecutivo',
-    title: 'Sommelier & Maitre',
-    icon: '🍷',
-    brief: 'Elegante, maridajes de sangría y vinos.',
+    id: 'get_product_details',
+    label: 'Ficha detallada de ítem',
+    description: 'Obtiene ingredientes, especificaciones y SKU de un producto.',
   },
   {
-    id: 'cajero_express',
-    title: 'Cajero Rápido',
-    icon: '⚡',
-    brief: 'Directo al grano para horas pico.',
+    id: 'calculate_order',
+    label: 'Cotizar pedido',
+    description: 'Valida precios en DB y calcula subtotal, envío y total exacto.',
+  },
+  {
+    id: 'create_order',
+    label: 'Registrar pedido real',
+    description: 'Crea el pedido verificado en el tablero de operaciones.',
+  },
+  {
+    id: 'check_availability',
+    label: 'Consultar agenda / mesas',
+    description: 'Verifica horarios y cupos libres según horario del negocio.',
+  },
+  {
+    id: 'book_appointment',
+    label: 'Confirmar cita o reserva',
+    description: 'Registra reservas de mesa o citas en la tabla appointments.',
+  },
+  {
+    id: 'search_knowledge',
+    label: 'Búsqueda híbrida RAG',
+    description: 'Consulta documentos vectorizados (pgvector) y texto en español.',
+  },
+  {
+    id: 'get_business_information',
+    label: 'Información oficial del negocio',
+    description: 'Retorna dirección, horarios y políticas activas.',
+  },
+  {
+    id: 'transfer_to_human',
+    label: 'Transferir a asesor humano',
+    description: 'Pausa la IA y escala el chat a la Bandeja en Vivo.',
   },
 ];
 
-const QUICK_TEST_PROMPTS: { label: string; prompt: string }[] = [
-  {
-    label: '🥩 Punta de Anca 3/4',
-    prompt: 'Hola, quiero pedir una Punta de Anca de 400g término 3/4 para enviar a Normandía.',
-  },
-  {
-    label: '🍷 Maridaje Picada',
-    prompt: '¿Qué bebida nos recomiendas para acompañar una Picada Familiar?',
-  },
-  {
-    label: '🚫 Consultar agotado (86)',
-    prompt: 'Buenas noches, ¿tienen Costillas San Luis BBQ disponibles hoy?',
-  },
-  {
-    label: '🎂 Reserva para 6',
-    prompt: 'Quiero reservar una mesa para 6 personas este viernes a las 8:00 PM.',
-  },
-];
+export default function BusinessAgentPage() {
+  const [activeTab, setActiveTab] = React.useState<StudioTab>('identity');
+  const [businessName, setBusinessName] = React.useState('');
+  const [configVersion, setConfigVersion] = React.useState(1);
+  const [config, setConfig] = React.useState<AgentConfigPayload | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [saving, setSaving] = React.useState(false);
+  const [feedback, setFeedback] = React.useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
-export default function BusinessAgentSimulatorPage() {
-  const [mobileTab, setMobileTab] = React.useState<MobileViewTab>('simulator');
-  const [selectedPersona, setSelectedPersona] =
-    React.useState<HostPersonaId>('parrillero_calido');
-  const [deliveryWindow, setDeliveryWindow] =
-    React.useState<DeliveryEstimateWindow>('35 - 45 min');
-  const [baseDeliveryFeeCop, setBaseDeliveryFeeCop] =
-    React.useState<number>(5000);
-  const [minimumOrderCop, setMinimumOrderCop] = React.useState<number>(35000);
-  const [saveSuccess, setSaveSuccess] = React.useState<boolean>(false);
+  // Knowledge RAG state
+  const [docs, setDocs] = React.useState<KnowledgeDocumentSummary[]>([]);
+  const [docTitle, setDocTitle] = React.useState('');
+  const [docType, setDocType] = React.useState<KnowledgeSourceType>('manual');
+  const [docContent, setDocContent] = React.useState('');
+  const [savingDoc, setSavingDoc] = React.useState(false);
 
-  const [upsellRules, setUpsellRules] = React.useState<UpsellRulesConfig>({
-    suggestStarters: true,
-    askMeatDoneness: true,
-    suggestBeveragePairing: true,
-    allowTableReservations: true,
-  });
+  // Live Simulator state
+  const [simTurns, setSimTurns] = React.useState<SimulatorTurn[]>([]);
+  const [simInput, setSimInput] = React.useState('');
+  const [simLoading, setSimLoading] = React.useState(false);
+  const simEndRef = React.useRef<HTMLDivElement>(null);
 
-  // Estado del simulador de WhatsApp
-  const [messages, setMessages] = React.useState<SimulatorMessage[]>([
-    {
-      id: 'sim-init-1',
-      role: 'agent',
-      text: '¡Buenas noches! Bienvenido a Santa Cruz Parrilla 🔥 Soy el asistente virtual del restaurante. ¿Te gustaría ordenar un corte madurado o consultar nuestra carta?',
-      timestamp: '19:50',
-      latencyMs: 780,
-      executedTools: ['load_context("santa_cruz")'],
-    },
-  ]);
-  const [inputPrompt, setInputPrompt] = React.useState<string>('');
-  const [isSimulating, setIsSimulating] = React.useState<boolean>(false);
-  const chatEndRef = React.useRef<HTMLDivElement | null>(null);
+  const loadAll = React.useCallback(async () => {
+    setLoading(true);
+    const [cfgRes, docsRes] = await Promise.all([
+      getAgentConfigAction(),
+      getKnowledgeDocumentsAction(),
+    ]);
+    if (cfgRes.success && cfgRes.data) {
+      setBusinessName(cfgRes.data.businessName);
+      setConfigVersion(cfgRes.data.version);
+      setConfig(cfgRes.data.config);
+    }
+    if (docsRes.success && docsRes.data) {
+      setDocs(docsRes.data);
+    }
+    setLoading(false);
+  }, []);
 
   React.useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isSimulating]);
+    void loadAll();
+  }, [loadAll]);
 
-  const compiledSystemInstructions = React.useMemo(() => {
-    const persona = PERSONA_OPTIONS.find((p) => p.id === selectedPersona) || PERSONA_OPTIONS[0];
-    return [
-      `PERSONALIDAD: ${persona.title}. ${persona.brief}`,
-      `TIEMPO DE DOMICILIO: ${deliveryWindow}. Domicilio base: $${baseDeliveryFeeCop.toLocaleString('es-CO')} COP. Pedido mínimo: $${minimumOrderCop.toLocaleString('es-CO')} COP.`,
-      upsellRules.askMeatDoneness ? 'REGLA: En cortes de res pregunta siempre término (1/2, 3/4 o bien asado) y guarnición.' : '',
-      upsellRules.suggestStarters ? 'UPSELLING: Sugiere Chorizo Santarrosano ($16.000) si solo piden platos fuertes.' : '',
-      upsellRules.suggestBeveragePairing ? 'MARIDAJE: Sugiere Jarra de Sangría ($32.000) o Club Colombia Dorada ($8.000).' : '',
-      upsellRules.allowTableReservations ? 'RESERVAS: Permite agendar mesas de hasta 12 personas.' : '',
-    ]
-      .filter(Boolean)
-      .join('\n• ');
-  }, [selectedPersona, deliveryWindow, baseDeliveryFeeCop, minimumOrderCop, upsellRules]);
+  React.useEffect(() => {
+    simEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [simTurns.length, simLoading]);
 
-  const handleSaveConfig = () => {
-    setSaveSuccess(true);
-    window.setTimeout(() => setSaveSuccess(false), 2000);
+  const handleSaveConfig = async () => {
+    if (!config) return;
+    setSaving(true);
+    setFeedback(null);
+    const res = await saveAgentConfigAction(config);
+    if (res.success) {
+      if (res.data?.version) setConfigVersion(res.data.version);
+      setFeedback({
+        type: 'success',
+        message: `Configuración guardada (v${res.data?.version || configVersion}). El agente ya usa estos cambios.`,
+      });
+    } else {
+      setFeedback({
+        type: 'error',
+        message: res.error || 'Error guardando configuración.',
+      });
+    }
+    setSaving(false);
   };
 
-  const generateSimulatedTurn = async (userText: string) => {
-    const trimmed = userText.trim();
-    if (!trimmed || isSimulating) return;
+  const handleAddKnowledgeDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!docTitle.trim() || !docContent.trim()) return;
+    setSavingDoc(true);
+    setFeedback(null);
 
-    const nowTime = new Date().toLocaleTimeString('es-CO', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
+    const res = await saveKnowledgeDocumentAction({
+      title: docTitle,
+      sourceType: docType,
+      rawContent: docContent,
     });
 
-    const userMsg: SimulatorMessage = {
-      id: `usr-${Date.now()}`,
-      role: 'customer',
-      text: trimmed,
-      timestamp: nowTime,
+    if (res.success) {
+      setDocTitle('');
+      setDocContent('');
+      const refreshed = await getKnowledgeDocumentsAction();
+      if (refreshed.success && refreshed.data) setDocs(refreshed.data);
+      setFeedback({
+        type: 'success',
+        message: `Documento indexado en ${res.chunksCreated} fragmentos (${
+          res.vectorized ? 'vectores pgvector + FTS' : 'texto completo FTS'
+        }).`,
+      });
+    } else {
+      setFeedback({
+        type: 'error',
+        message: res.error || 'No se pudo indexar el documento.',
+      });
+    }
+    setSavingDoc(false);
+  };
+
+  const handleSendSimulation = async (customText?: string) => {
+    const text = (customText ?? simInput).trim();
+    if (!text || simLoading || !config) return;
+
+    const userTurn: SimulatorTurn = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text,
     };
 
-    setMessages((prev) => [...prev, userMsg]);
-    setInputPrompt('');
-    setIsSimulating(true);
-
-    const startTime = performance.now();
+    const nextHistory = [...simTurns, userTurn];
+    setSimTurns(nextHistory);
+    if (!customText) setSimInput('');
+    setSimLoading(true);
 
     try {
       const response = await fetch('/api/agent/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: trimmed,
-          systemInstructions: compiledSystemInstructions,
-          history: messages.slice(-4).map((m) => ({
-            role: m.role,
-            content: m.text,
+          message: text,
+          history: simTurns.map(t => ({
+            role: t.role,
+            content: t.text,
           })),
+          agentName: config.agentName,
+          selectedIndustry: config.selectedIndustry,
+          systemInstructions: config.systemInstructions,
+          agentConfig: {
+            industry: config.selectedIndustry,
+            personality: { tone: config.tone, language: config.language },
+            business_context: {
+              overview: config.overview,
+              faq: config.faqs,
+              few_shots: config.fewShots,
+            },
+            policies: {
+              return_policy: config.returnPolicy,
+              cancellation_policy: config.cancellationPolicy,
+              delivery_window: config.deliveryWindow,
+              delivery_fee: config.deliveryFee,
+              minimum_order: config.minimumOrder,
+            },
+            enabled_tools: config.enabledTools,
+            model_config: {
+              provider: 'gemini',
+              model: config.model,
+              thinkingLevel: config.thinkingLevel,
+              maxOutputTokens: 32768,
+            },
+            human_handoff_trigger: config.humanHandoffTrigger,
+          },
         }),
       });
 
-      if (response.ok) {
-        const data = (await response.json()) as SimulateApiResponse;
-        const replyText = data.reply || data.text || data.message;
-        if (replyText) {
-          const elapsed = Math.round(performance.now() - startTime);
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `agt-${Date.now()}`,
-              role: 'agent',
-              text: replyText,
-              timestamp: nowTime,
-              latencyMs: data.latencyMs ?? elapsed,
-              executedTools: data.toolsUsed ?? ['search_catalog()'],
-            },
-          ]);
-          setIsSimulating(false);
-          return;
-        }
+      const data = await response.json();
+      if (!response.ok) {
+        setSimTurns(prev => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'assistant',
+            text: data.error || 'Error ejecutando el simulador.',
+          },
+        ]);
+      } else {
+        setSimTurns(prev => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: data.reply || '',
+            model: data.model,
+            latencyMs: data.latencyMs,
+            tokens: data.usage?.totalTokens,
+            blockedByGuard: Boolean(data.blockedByGuard),
+            toolsExecuted: Array.isArray(data.toolCallsExecuted)
+              ? data.toolCallsExecuted.map((tc: any) => ({
+                  name: tc.name,
+                  args: tc.args || {},
+                  durationMs: tc.durationMs || 0,
+                  isError: Boolean(tc.isError),
+                }))
+              : [],
+          },
+        ]);
       }
     } catch {
-      // Fallback local enriquecido
+      setSimTurns(prev => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'assistant',
+          text: 'Error de red contactando /api/agent/simulate.',
+        },
+      ]);
     }
 
-    await new Promise((resolve) => window.setTimeout(resolve, 850));
-    const lower = trimmed.toLowerCase();
-    let reply = '';
-    let tools: string[] = ['search_catalog()'];
-
-    if (lower.includes('costilla')) {
-      tools = ['check_stock("costillas") → SOLD_OUT_86'];
-      reply =
-        'En este momento las Costillas San Luis BBQ se encuentran agotadas en parrilla por hoy. Te puedo ofrecer Punta de Anca madurada 400g ($58.000) o Churrasco Argentino ($52.000) al carbón. ¿Cuál prefieres?';
-    } else if (lower.includes('punta de anca') || lower.includes('churrasco') || lower.includes('carne')) {
-      tools = ['search_catalog("punta_de_anca")', 'create_order_draft()'];
-      reply = `¡Excelente elección! Nuestra Punta de Anca Madurada de 400g ($58.000) en término 3/4 queda jugosa al carbón con papa criolla y arepa con queso. El domicilio tarda ${deliveryWindow}. ¿Te adiciono un Chorizo Santarrosano ($16.000) de entrada?`;
-    } else if (lower.includes('maridaje') || lower.includes('sangria') || lower.includes('bebida')) {
-      tools = ['get_pairing("picada_familiar")'];
-      reply =
-        'Para acompañar la Picada Familiar, nuestro maridaje estrella es la Jarra de Sangría Artesanal de 1L ($32.000) con frutos rojos, o Club Colombia bien fría ($8.000). ¿Te agrego la sangría?';
-    } else if (lower.includes('reserva') || lower.includes('mesa')) {
-      tools = ['check_table_availability()'];
-      reply =
-        '¡Claro que sí! Tenemos mesa disponible para 6 personas este viernes a las 8:00 PM en nuestro salón principal. ¿A nombre de quién registramos la reserva?';
-    } else {
-      reply =
-        `¡Buenas noches! En Santa Cruz Parrilla tenemos Punta de Anca ($58.000), Churrasco ($52.000) y Picada Familiar ($86.000). Tiempo de entrega hoy: ${deliveryWindow}. ¿Qué se te antoja ordenar?`;
-    }
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `agt-${Date.now()}`,
-        role: 'agent',
-        text: reply,
-        timestamp: nowTime,
-        latencyMs: 920,
-        executedTools: tools,
-      },
-    ]);
-    setIsSimulating(false);
+    setSimLoading(false);
   };
 
-  const handleFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void generateSimulatedTurn(inputPrompt);
-  };
+  if (loading || !config) {
+    return (
+      <div className="h-full p-6 grid grid-cols-1 lg:grid-cols-2 gap-4 animate-pulse">
+        <div className="bg-white rounded-xl border border-[#E8E6DF]" />
+        <div className="bg-white rounded-xl border border-[#E8E6DF]" />
+      </div>
+    );
+  }
+
+  const industryProfile = getIndustryProfile(config.selectedIndustry);
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#FAF8F5] overflow-hidden">
-      {/* =====================================================================
-          CONMUTADOR DE VISTA EN PANTALLAS MENORES A XL (< 1280px)
-      ===================================================================== */}
-      <div className="xl:hidden h-11 bg-white border-b border-[#E8E6DF] px-4 flex items-center justify-between shrink-0">
-        <div className="inline-flex p-0.5 rounded-lg bg-[#F3F1EC] border border-[#E8E6DF]">
-          <button
-            type="button"
-            onClick={() => setMobileTab('config')}
-            className={[
-              'h-7 px-3 rounded-md text-xs font-medium transition cursor-pointer',
-              mobileTab === 'config'
-                ? 'bg-white text-[#141413] shadow-2xs font-semibold'
-                : 'text-[#575653]',
-            ].join(' ')}
+    <div className="grid grid-cols-1 lg:grid-cols-[1fr_420px] xl:grid-cols-[1fr_460px] h-full w-full overflow-hidden bg-[#FAF8F5]">
+      {/* Left Pane: Configuration & Knowledge RAG */}
+      <section className="flex flex-col h-full min-w-0 overflow-hidden border-r border-[#E8E6DF]">
+        {/* Top Bar */}
+        <header className="px-5 py-3.5 bg-white border-b border-[#E8E6DF] flex items-center justify-between gap-3 shrink-0">
+          <div>
+            <h1 className="text-base font-semibold text-[#141413]">
+              Agente IA y Conocimiento
+            </h1>
+            <p className="text-xs text-[#575653]">
+              {businessName} · Versión activa{' '}
+              <span className="font-mono metric-mono">v{configVersion}</span>
+            </p>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            isLoading={saving}
+            leftIcon={<Save className="w-3.5 h-3.5" />}
+            onClick={handleSaveConfig}
           >
-            ⚙️ Configuración
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileTab('simulator')}
-            className={[
-              'h-7 px-3 rounded-md text-xs font-medium transition cursor-pointer',
-              mobileTab === 'simulator'
-                ? 'bg-[#0F291E] text-white shadow-2xs font-semibold'
-                : 'text-[#575653]',
-            ].join(' ')}
-          >
-            💬 Simulador WhatsApp
-          </button>
+            Guardar versión
+          </Button>
+        </header>
+
+        {/* Tabs */}
+        <div className="px-5 pt-2.5 bg-white border-b border-[#E8E6DF] flex items-center gap-4 shrink-0">
+          {[
+            { id: 'identity', label: 'Identidad y Sector' },
+            { id: 'knowledge', label: `Conocimiento y RAG (${docs.length})` },
+            { id: 'tools', label: 'Herramientas y Modelo' },
+          ].map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id as StudioTab)}
+              className={[
+                'pb-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer',
+                activeTab === tab.id
+                  ? 'border-[#0F291E] text-[#141413]'
+                  : 'border-transparent text-[#575653] hover:text-[#141413]',
+              ].join(' ')}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
-        <StatusPill
-          status="ai_active"
-          label="En vivo"
-          metric="Gemini"
-          pulse
-        />
-      </div>
-
-      {/* =====================================================================
-          CONTENEDOR PRINCIPAL: DUAL EN DESKTOP XL, TAB SWITCH EN MENORES A XL
-      ===================================================================== */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[1fr_420px] overflow-hidden">
-        {/* =====================================================================
-            COLUMNA IZQUIERDA: CONFIGURADOR MINIMALISTA (ZERO RUIDO COGNITIVO)
-        ===================================================================== */}
-        <section
-          className={[
-            'h-full overflow-y-auto p-4 sm:p-6 space-y-5 border-r border-[#E8E6DF]',
-            mobileTab === 'config' ? 'block' : 'hidden xl:block',
-          ].join(' ')}
-        >
-          {/* Cabecera compacta */}
-          <div className="flex items-center justify-between pb-3 border-b border-[#E8E6DF]">
-            <div>
-              <h1 className="text-sm sm:text-base font-semibold text-[#141413] tracking-tight">
-                Reglas del Asistente de WhatsApp
-              </h1>
-              <p className="text-[11px] text-[#575653]">
-                Ajusta cómo saluda, sugiere maridajes y toma pedidos tu bot.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {saveSuccess && (
-                <span className="text-[11px] font-mono metric-mono text-[#065F46] bg-[#ECFDF5] px-2 py-0.5 rounded border border-[#A7F3D0]">
-                  ✓ Guardado
-                </span>
-              )}
-              <Button variant="primary" size="xs" onClick={handleSaveConfig}>
-                Guardar
-              </Button>
-            </div>
+        {feedback && (
+          <div
+            className={[
+              'mx-5 mt-3 rounded-lg border px-3 py-2 text-xs flex items-center gap-2 shrink-0',
+              feedback.type === 'success'
+                ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                : 'bg-red-50 border-red-200 text-red-800',
+            ].join(' ')}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{feedback.message}</span>
           </div>
+        )}
 
-          {/* Bloque 1: Personalidad en 3 tarjetas horizontales ultra compactas */}
-          <div className="space-y-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#575653]">
-              1. Tono del Anfitrión
-            </span>
+        {/* Scrollable Form Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {activeTab === 'identity' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Nombre público del agente
+                  </label>
+                  <input
+                    type="text"
+                    value={config.agentName}
+                    onChange={e =>
+                      setConfig({ ...config, agentName: e.target.value })
+                    }
+                    className="w-full h-9 px-3 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:border-[#0F291E]"
+                  />
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {PERSONA_OPTIONS.map((persona) => {
-                const isSelected = selectedPersona === persona.id;
-                return (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Vertical / Industria del negocio
+                  </label>
+                  <select
+                    value={config.selectedIndustry}
+                    onChange={e => {
+                      const nextIndustry = e.target.value as IndustryType;
+                      setConfig({ ...config, selectedIndustry: nextIndustry });
+                    }}
+                    className="w-full h-9 px-3 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:border-[#0F291E]"
+                  >
+                    {Object.values(INDUSTRY_DICTIONARY).map(ind => (
+                      <option key={ind.id} value={ind.id}>
+                        {ind.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Tono de comunicación
+                  </label>
+                  <input
+                    type="text"
+                    value={config.tone}
+                    onChange={e => setConfig({ ...config, tone: e.target.value })}
+                    className="w-full h-9 px-3 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:border-[#0F291E]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Idioma principal
+                  </label>
+                  <input
+                    type="text"
+                    value={config.language}
+                    onChange={e =>
+                      setConfig({ ...config, language: e.target.value })
+                    }
+                    className="w-full h-9 px-3 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:border-[#0F291E]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Instrucciones principales del agente
+                  </label>
                   <button
-                    key={persona.id}
                     type="button"
-                    onClick={() => setSelectedPersona(persona.id)}
-                    className={[
-                      'p-2.5 rounded-lg border text-left transition cursor-pointer flex flex-col justify-between gap-1',
-                      isSelected
-                        ? 'bg-white border-[#0F291E] ring-1 ring-[#0F291E] shadow-2xs'
-                        : 'bg-white/70 border-[#E8E6DF] hover:bg-white',
-                    ].join(' ')}
+                    onClick={() =>
+                      setConfig({
+                        ...config,
+                        systemInstructions:
+                          industryProfile.defaultSystemInstructions(businessName),
+                      })
+                    }
+                    className="text-[11px] font-medium text-[#0F291E] hover:underline cursor-pointer"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#141413]">
-                        {persona.icon} {persona.title}
-                      </span>
-                      <span
-                        className={[
-                          'h-1.5 w-1.5 rounded-full',
-                          isSelected ? 'bg-[#10B981]' : 'bg-[#D5D2C8]',
-                        ].join(' ')}
-                      />
-                    </div>
-                    <p className="text-[11px] text-[#575653] leading-snug">
-                      {persona.brief}
-                    </p>
+                    Cargar plantilla de {industryProfile.shortLabel}
                   </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Bloque 2: Switches de Protocolo en 1 sola línea */}
-          <div className="space-y-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#575653]">
-              2. Protocolo de Venta
-            </span>
-
-            <div className="rounded-lg bg-white border border-[#E8E6DF] divide-y divide-[#E8E6DF] shadow-2xs">
-              <div className="p-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[#141413]">
-                    Exigir término de cocción en carnes
-                  </p>
-                  <p className="text-[11px] text-[#8A8884] truncate">
-                    Pregunta 1/2, 3/4 o bien asado antes de cerrar orden.
-                  </p>
                 </div>
-                <Switch
-                  size="sm"
-                  checked={upsellRules.askMeatDoneness}
-                  onCheckedChange={(checked) =>
-                    setUpsellRules((prev) => ({ ...prev, askMeatDoneness: checked }))
+                <textarea
+                  rows={6}
+                  value={config.systemInstructions}
+                  onChange={e =>
+                    setConfig({ ...config, systemInstructions: e.target.value })
                   }
+                  className="w-full p-3 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413] leading-relaxed focus:outline-none focus:border-[#0F291E]"
                 />
               </div>
 
-              <div className="p-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[#141413]">
-                    Sugerir entrada (+Ticket Promedio)
-                  </p>
-                  <p className="text-[11px] text-[#8A8884] truncate">
-                    Ofrece Chorizo Santarrosano ($16.000) de acompañamiento.
-                  </p>
-                </div>
-                <Switch
-                  size="sm"
-                  checked={upsellRules.suggestStarters}
-                  onCheckedChange={(checked) =>
-                    setUpsellRules((prev) => ({ ...prev, suggestStarters: checked }))
-                  }
-                />
-              </div>
-
-              <div className="p-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[#141413]">
-                    Sugerir maridaje de sangría y cerveza
-                  </p>
-                  <p className="text-[11px] text-[#8A8884] truncate">
-                    Recomienda Jarra de Sangría 1L ($32.000) o Club Colombia.
-                  </p>
-                </div>
-                <Switch
-                  size="sm"
-                  checked={upsellRules.suggestBeveragePairing}
-                  onCheckedChange={(checked) =>
-                    setUpsellRules((prev) => ({
-                      ...prev,
-                      suggestBeveragePairing: checked,
-                    }))
-                  }
-                />
-              </div>
-
-              <div className="p-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[#141413]">
-                    Tomar reservas de mesas
-                  </p>
-                  <p className="text-[11px] text-[#8A8884] truncate">
-                    Agenda mesas hasta 12 comensales automáticamente.
-                  </p>
-                </div>
-                <Switch
-                  size="sm"
-                  checked={upsellRules.allowTableReservations}
-                  onCheckedChange={(checked) =>
-                    setUpsellRules((prev) => ({
-                      ...prev,
-                      allowTableReservations: checked,
-                    }))
-                  }
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Bloque 3: Tiempos y Domicilios */}
-          <div className="space-y-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#575653]">
-              3. Tiempos y Tarifas Hoy
-            </span>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="p-2.5 rounded-lg bg-white border border-[#E8E6DF] space-y-1.5">
-                <span className="text-[11px] text-[#575653] block">
-                  Promesa entrega
-                </span>
-                <div className="grid grid-cols-3 gap-1 p-0.5 bg-[#FAF8F5] rounded border border-[#E8E6DF]">
-                  {(['25 - 35 min', '35 - 45 min', '50 - 60 min'] as const).map(
-                    (windowOption) => (
-                      <button
-                        key={windowOption}
-                        type="button"
-                        onClick={() => setDeliveryWindow(windowOption)}
-                        className={[
-                          'h-6 rounded text-[10px] font-mono metric-mono transition cursor-pointer',
-                          deliveryWindow === windowOption
-                            ? 'bg-[#0F291E] text-white font-semibold'
-                            : 'text-[#575653]',
-                        ].join(' ')}
-                      >
-                        {windowOption.split(' ')[0]}m
-                      </button>
-                    )
-                  )}
-                </div>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-white border border-[#E8E6DF] space-y-1">
-                <label
-                  htmlFor="cfg-delivery-fee"
-                  className="text-[11px] text-[#575653] block truncate"
-                >
-                  Costo domicilio COP
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#141413]">
+                  Contexto general del negocio (propuesta de valor, zonas, diferenciadores)
                 </label>
-                <input
-                  id="cfg-delivery-fee"
-                  type="number"
-                  step={500}
-                  value={baseDeliveryFeeCop}
-                  onChange={(e) => setBaseDeliveryFeeCop(Number(e.target.value) || 0)}
-                  className="w-full h-7 px-2 rounded bg-[#FAF8F5] border border-[#D5D2C8] font-mono metric-mono text-xs font-semibold"
+                <textarea
+                  rows={3}
+                  value={config.overview}
+                  onChange={e =>
+                    setConfig({ ...config, overview: e.target.value })
+                  }
+                  placeholder="Ej: Sede principal, medios de pago aceptados, zonas de domicilio..."
+                  className="w-full p-3 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:border-[#0F291E]"
                 />
               </div>
 
-              <div className="p-2.5 rounded-lg bg-white border border-[#E8E6DF] space-y-1">
-                <label
-                  htmlFor="cfg-min-order"
-                  className="text-[11px] text-[#575653] block truncate"
-                >
-                  Pedido mínimo COP
-                </label>
-                <input
-                  id="cfg-min-order"
-                  type="number"
-                  step={5000}
-                  value={minimumOrderCop}
-                  onChange={(e) => setMinimumOrderCop(Number(e.target.value) || 0)}
-                  className="w-full h-7 px-2 rounded bg-[#FAF8F5] border border-[#D5D2C8] font-mono metric-mono text-xs font-semibold"
-                />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* =====================================================================
-            COLUMNA DERECHA: TELÉFONO DE WHATSAPP A ALTURA COMPLETA (RESPIRA)
-        ===================================================================== */}
-        <aside
-          className={[
-            'h-full bg-[#F3F1EC] p-3 sm:p-5 flex flex-col items-center justify-between overflow-hidden',
-            mobileTab === 'simulator' ? 'flex' : 'hidden xl:flex',
-          ].join(' ')}
-        >
-          {/* CHASIS MÓVIL A ALTURA COMPLETA SIN APLASTARSE */}
-          <div className="w-full max-w-[390px] h-full max-h-[720px] rounded-[32px] border-[6px] border-[#141413] bg-[#EFEAE2] shadow-xl flex flex-col overflow-hidden relative">
-            {/* Cabecera WhatsApp Business */}
-            <div className="bg-[#075E54] text-white px-3.5 py-2.5 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="h-7 w-7 rounded-full bg-[#10B981] text-[#0C1F17] font-bold text-xs flex items-center justify-center shrink-0">
-                  SC
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E8E6DF]">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Política de devoluciones / garantía
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={config.returnPolicy}
+                    onChange={e =>
+                      setConfig({ ...config, returnPolicy: e.target.value })
+                    }
+                    className="w-full p-2.5 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:border-[#0F291E]"
+                  />
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1">
-                    <span className="text-xs font-semibold leading-none truncate">
-                      Santa Cruz Parrilla
-                    </span>
-                    <span className="text-[10px] text-emerald-300">✓</span>
-                  </div>
-                  <span className="text-[10px] text-emerald-100/90 block mt-0.5 truncate">
-                    IA Activa · Responde en vivo
-                  </span>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Política de cancelación / reservas
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={config.cancellationPolicy}
+                    onChange={e =>
+                      setConfig({
+                        ...config,
+                        cancellationPolicy: e.target.value,
+                      })
+                    }
+                    className="w-full p-2.5 text-xs bg-white border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:border-[#0F291E]"
+                  />
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  setMessages([
-                    {
-                      id: `reset-${Date.now()}`,
-                      role: 'agent',
-                      text: '¡Buenas noches! Bienvenido a Santa Cruz Parrilla 🔥 ¿Qué corte o plato te gustaría ordenar hoy?',
-                      timestamp: 'Ahora',
-                      latencyMs: 700,
-                    },
-                  ])
-                }
-                className="text-[10px] text-emerald-200 hover:text-white underline cursor-pointer shrink-0"
-              >
-                Reiniciar
-              </button>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Tiempo estimado entrega
+                  </label>
+                  <input
+                    type="text"
+                    value={config.deliveryWindow || ''}
+                    onChange={e =>
+                      setConfig({ ...config, deliveryWindow: e.target.value })
+                    }
+                    placeholder="Ej: 35 - 45 min"
+                    className="w-full h-8 px-2.5 text-xs bg-white border border-[#D5D2C8] rounded-md"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Costo base domicilio (COP)
+                  </label>
+                  <input
+                    type="number"
+                    value={config.deliveryFee ?? ''}
+                    onChange={e =>
+                      setConfig({
+                        ...config,
+                        deliveryFee:
+                          e.target.value === '' ? undefined : Number(e.target.value),
+                      })
+                    }
+                    placeholder="0"
+                    className="w-full h-8 px-2.5 text-xs bg-white border border-[#D5D2C8] rounded-md font-mono metric-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#141413]">
+                    Regla de transferencia humana
+                  </label>
+                  <input
+                    type="text"
+                    value={config.humanHandoffTrigger}
+                    onChange={e =>
+                      setConfig({
+                        ...config,
+                        humanHandoffTrigger: e.target.value,
+                      })
+                    }
+                    className="w-full h-8 px-2.5 text-xs bg-white border border-[#D5D2C8] rounded-md"
+                  />
+                </div>
+              </div>
+            </>
+          )}
 
-            {/* Lienzo de Mensajes del Teléfono */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-              {messages.map((msg) => {
-                const isCustomer = msg.role === 'customer';
-                return (
-                  <div
-                    key={msg.id}
-                    className={[
-                      'flex flex-col max-w-[88%]',
-                      isCustomer ? 'ml-auto items-end' : 'mr-auto items-start',
-                    ].join(' ')}
-                  >
-                    {!isCustomer && msg.executedTools && msg.executedTools.length > 0 && (
-                      <div className="mb-0.5 flex flex-wrap gap-1">
-                        {msg.executedTools.map((t) => (
-                          <span
-                            key={t}
-                            className="px-1.5 py-0.2 rounded bg-[#0C1F17] text-[#A7F3D0] font-mono metric-mono text-[9px]"
-                          >
-                            ⚡ {t}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+          {activeTab === 'knowledge' && (
+            <>
+              {/* Hybrid RAG Documents */}
+              <div className="rounded-xl border border-[#E8E6DF] bg-white p-4 space-y-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#141413]">
+                    Base de Conocimiento Vectorial (RAG Híbrido)
+                  </h2>
+                  <p className="text-xs text-[#575653] mt-0.5">
+                    Cada documento se fragmenta e indexa en PostgreSQL con `pgvector` (`gemini-embedding-2`) y búsqueda léxica en español para la herramienta `search_knowledge`.
+                  </p>
+                </div>
 
-                    <div
-                      className={[
-                        'px-3 py-2 rounded-lg text-xs leading-relaxed shadow-2xs',
-                        isCustomer
-                          ? 'bg-[#DCF8C6] text-[#141413] rounded-tr-xs'
-                          : 'bg-white text-[#141413] rounded-tl-xs border border-[#E8E6DF]',
-                      ].join(' ')}
+                <form onSubmit={handleAddKnowledgeDoc} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_150px] gap-2.5">
+                    <input
+                      type="text"
+                      value={docTitle}
+                      onChange={e => setDocTitle(e.target.value)}
+                      placeholder="Título (ej. Cobertura de domicilios y recargos)"
+                      className="h-8 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:bg-white focus:border-[#0F291E]"
+                    />
+                    <select
+                      value={docType}
+                      onChange={e =>
+                        setDocType(e.target.value as KnowledgeSourceType)
+                      }
+                      className="h-8 px-2.5 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md text-[#141413]"
                     >
-                      <p>{msg.text}</p>
-                      <div className="mt-1 flex items-center justify-end gap-1.5 text-[9px] font-mono metric-mono text-[#8A8884]">
-                        {!isCustomer && msg.latencyMs && (
-                          <span className="text-[#065F46] font-semibold">
-                            {(msg.latencyMs / 1000).toFixed(1)}s
-                          </span>
-                        )}
-                        <span>{msg.timestamp}</span>
-                        {isCustomer && <span className="text-sky-600">✓✓</span>}
-                      </div>
-                    </div>
+                      <option value="manual">Manual</option>
+                      <option value="policy">Política</option>
+                      <option value="faq">FAQ extendida</option>
+                    </select>
                   </div>
-                );
-              })}
-
-              {isSimulating && (
-                <div className="mr-auto items-start flex flex-col max-w-[80%]">
-                  <div className="px-3 py-1.5 rounded-lg bg-white border border-[#E8E6DF] text-xs text-[#575653] flex items-center gap-2">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
-                    <span>Gemini pensando respuesta...</span>
-                  </div>
-                </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            {/* Fila Horizontal de Pruebas Rápidas en 1 Línea con Scroll */}
-            <div className="px-2.5 py-1.5 bg-[#FAF8F5] border-t border-[#D5D2C8] shrink-0">
-              <div className="flex overflow-x-auto gap-1.5 no-scrollbar py-0.5">
-                {QUICK_TEST_PROMPTS.map((scen) => (
-                  <button
-                    key={scen.label}
-                    type="button"
-                    disabled={isSimulating}
-                    onClick={() => void generateSimulatedTurn(scen.prompt)}
-                    className="px-2 py-0.5 rounded-md bg-white border border-[#D5D2C8] hover:border-[#0F291E] text-[10px] font-medium text-[#141413] whitespace-nowrap shrink-0 transition cursor-pointer disabled:opacity-50"
+                  <textarea
+                    rows={4}
+                    value={docContent}
+                    onChange={e => setDocContent(e.target.value)}
+                    placeholder="Pega aquí protocolos, zonas de cobertura, preparación previa de citas, alérgenos o garantías..."
+                    className="w-full p-2.5 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:bg-white focus:border-[#0F291E]"
+                  />
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="xs"
+                    isLoading={savingDoc}
+                    leftIcon={<Plus className="w-3.5 h-3.5" />}
                   >
-                    {scen.label}
-                  </button>
+                    Indexar documento en RAG
+                  </Button>
+                </form>
+
+                {docs.length > 0 ? (
+                  <div className="divide-y divide-[#E8E6DF] border-t border-[#E8E6DF] pt-2">
+                    {docs.map(doc => (
+                      <div
+                        key={doc.id}
+                        className="py-2.5 flex items-start justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <FileText className="w-3.5 h-3.5 text-[#0F291E] shrink-0" />
+                            <span className="text-xs font-medium text-[#141413] truncate">
+                              {doc.title}
+                            </span>
+                            <span className="text-[10px] font-mono metric-mono px-1.5 py-0.5 rounded bg-[#F3F1EC] text-[#575653]">
+                              {doc.chunkCount} chunks ·{' '}
+                              {doc.hasVectorEmbeddings ? 'Vector+FTS' : 'FTS'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#8A8884] line-clamp-2 pl-5">
+                            {doc.rawContent}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Switch
+                            size="sm"
+                            checked={doc.isActive}
+                            onCheckedChange={async val => {
+                              await toggleKnowledgeDocumentAction(doc.id, val);
+                              setDocs(prev =>
+                                prev.map(d =>
+                                  d.id === doc.id ? { ...d, isActive: val } : d
+                                )
+                              );
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteKnowledgeDocumentAction(doc.id);
+                              setDocs(prev => prev.filter(d => d.id !== doc.id));
+                            }}
+                            className="p-1 text-[#8A8884] hover:text-red-700 cursor-pointer"
+                            title="Eliminar documento"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#8A8884] pt-2 border-t border-[#E8E6DF]">
+                    No has indexado documentos todavía. Agrega tu primera política o guía arriba.
+                  </p>
+                )}
+              </div>
+
+              {/* Quick FAQs */}
+              <div className="rounded-xl border border-[#E8E6DF] bg-white p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[#141413]">
+                    Preguntas frecuentes directas ({config.faqs.length})
+                  </h2>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    leftIcon={<Plus className="w-3 h-3" />}
+                    onClick={() =>
+                      setConfig({
+                        ...config,
+                        faqs: [...config.faqs, { question: '', answer: '' }],
+                      })
+                    }
+                  >
+                    Agregar FAQ
+                  </Button>
+                </div>
+
+                {config.faqs.map((faq, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-lg border border-[#E8E6DF] bg-[#FAF8F5] p-3 space-y-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={faq.question}
+                        onChange={e => {
+                          const next = [...config.faqs];
+                          next[idx] = { ...faq, question: e.target.value };
+                          setConfig({ ...config, faqs: next });
+                        }}
+                        placeholder="Pregunta del cliente"
+                        className="flex-1 h-7 px-2.5 text-xs bg-white border border-[#D5D2C8] rounded"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig({
+                            ...config,
+                            faqs: config.faqs.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="p-1 text-[#8A8884] hover:text-red-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={faq.answer}
+                      onChange={e => {
+                        const next = [...config.faqs];
+                        next[idx] = { ...faq, answer: e.target.value };
+                        setConfig({ ...config, faqs: next });
+                      }}
+                      placeholder="Respuesta oficial del negocio"
+                      className="w-full p-2 text-xs bg-white border border-[#D5D2C8] rounded"
+                    />
+                  </div>
                 ))}
               </div>
-            </div>
+            </>
+          )}
 
-            {/* Input de Chat de WhatsApp */}
-            <form
-              onSubmit={handleFormSubmit}
-              className="p-2 bg-[#F0F0F0] border-t border-[#D5D2C8] flex items-center gap-1.5 shrink-0"
-            >
-              <input
-                type="text"
-                value={inputPrompt}
-                onChange={(e) => setInputPrompt(e.target.value)}
-                disabled={isSimulating}
-                placeholder="Escribe como cliente..."
-                className="flex-1 h-8 px-3 rounded-full bg-white border border-[#D5D2C8] text-xs text-[#141413] placeholder:text-[#8A8884] focus:outline-none focus:border-[#075E54]"
-              />
-              <button
-                type="submit"
-                disabled={isSimulating || inputPrompt.trim().length === 0}
-                className="h-8 px-3 rounded-full bg-[#075E54] text-white text-xs font-semibold hover:bg-[#064E46] disabled:opacity-50 transition cursor-pointer shrink-0"
-              >
-                Enviar
-              </button>
-            </form>
+          {activeTab === 'tools' && (
+            <>
+              <div className="rounded-xl border border-[#E8E6DF] bg-white p-4 space-y-4">
+                <h2 className="text-sm font-semibold text-[#141413]">
+                  Motor de Inteligencia Artificial
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[#141413]">
+                      Modelo Gemini
+                    </label>
+                    <select
+                      value={config.model}
+                      onChange={e =>
+                        setConfig({ ...config, model: e.target.value })
+                      }
+                      className="w-full h-9 px-2.5 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md font-mono"
+                    >
+                      <option value="gemini-4-hydrogen">
+                        gemini-4-hydrogen (Recomendado)
+                      </option>
+                      <option value="gemini-3.5-flash-lite">
+                        gemini-3.5-flash-lite (Ultra económico)
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[#141413]">
+                      Nivel de razonamiento
+                    </label>
+                    <select
+                      value={config.thinkingLevel}
+                      onChange={e =>
+                        setConfig({
+                          ...config,
+                          thinkingLevel: e.target.value as 'low' | 'medium' | 'high',
+                        })
+                      }
+                      className="w-full h-9 px-2.5 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md"
+                    >
+                      <option value="low">Bajo (más rápido)</option>
+                      <option value="medium">Medio (equilibrado)</option>
+                      <option value="high">Alto (casos complejos)</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[#141413]">
+                      Fuera de horario
+                    </label>
+                    <select
+                      value={config.outOfHoursBehavior}
+                      onChange={e =>
+                        setConfig({
+                          ...config,
+                          outOfHoursBehavior: e.target.value as
+                            | 'bot_responds'
+                            | 'collect_info'
+                            | 'silent',
+                        })
+                      }
+                      className="w-full h-9 px-2.5 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md"
+                    >
+                      <option value="bot_responds">Responder 24/7</option>
+                      <option value="collect_info">Tomar datos y avisar</option>
+                      <option value="silent">Silenciar fuera de horario</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E8E6DF] bg-white p-4 space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#141413]">
+                    Herramientas operativas habilitadas
+                  </h2>
+                  <p className="text-xs text-[#575653] mt-0.5">
+                    Controla qué funciones puede invocar el agente contra tu base de datos.
+                  </p>
+                </div>
+
+                <div className="divide-y divide-[#E8E6DF]">
+                  {TOOL_CATALOG.map(tool => {
+                    const enabled = config.enabledTools.includes(tool.id);
+                    return (
+                      <div
+                        key={tool.id}
+                        className="py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <p className="text-xs font-medium text-[#141413]">
+                            {tool.label}{' '}
+                            <span className="font-mono text-[10px] text-[#8A8884]">
+                              {tool.id}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-[#575653]">
+                            {tool.description}
+                          </p>
+                        </div>
+                        <Switch
+                          size="sm"
+                          checked={enabled}
+                          onCheckedChange={checked => {
+                            const next = checked
+                              ? Array.from(new Set([...config.enabledTools, tool.id]))
+                              : config.enabledTools.filter(id => id !== tool.id);
+                            setConfig({ ...config, enabledTools: next });
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Right Pane: Real AIOrchestrator Simulator */}
+      <aside className="flex flex-col h-full bg-white overflow-hidden">
+        <header className="px-4 py-3 border-b border-[#E8E6DF] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#0F291E]" />
+            <div>
+              <h2 className="text-xs font-semibold text-[#141413]">
+                Simulador en vivo
+              </h2>
+              <p className="text-[10px] font-mono metric-mono text-[#8A8884]">
+                {config.model} · dryRun seguro
+              </p>
+            </div>
           </div>
-        </aside>
-      </div>
+
+          <Button
+            variant="ghost"
+            size="xs"
+            leftIcon={<RotateCcw className="w-3 h-3" />}
+            onClick={() => setSimTurns([])}
+          >
+            Reiniciar
+          </Button>
+        </header>
+
+        {/* Quick Prompts for Selected Industry */}
+        <div className="px-3.5 py-2.5 bg-[#FAF8F5] border-b border-[#E8E6DF] flex flex-wrap gap-1.5 shrink-0">
+          {industryProfile.simulatorPrompts.map(prompt => (
+            <button
+              key={prompt.label}
+              type="button"
+              disabled={simLoading}
+              onClick={() => handleSendSimulation(prompt.text)}
+              className="px-2 py-1 rounded-md bg-white border border-[#E8E6DF] hover:border-[#0F291E] text-[11px] text-[#141413] transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {prompt.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Chat Stream */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#FAF8F5]/60">
+          {simTurns.length === 0 ? (
+            <div className="py-10 text-center space-y-2">
+              <p className="text-xs font-medium text-[#141413]">
+                Prueba tu agente con el catálogo y documentos reales
+              </p>
+              <p className="text-[11px] text-[#575653] max-w-xs mx-auto">
+                Los cambios que edites a la izquierda se prueban al instante. Los pedidos y citas en el simulador se validan sin afectar la operación en vivo.
+              </p>
+            </div>
+          ) : (
+            simTurns.map(turn => (
+              <div
+                key={turn.id}
+                className={[
+                  'flex flex-col max-w-[90%]',
+                  turn.role === 'user' ? 'ml-auto items-end' : 'mr-auto items-start',
+                ].join(' ')}
+              >
+                {turn.blockedByGuard && (
+                  <span className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200">
+                    <ShieldAlert className="w-3 h-3" /> Bloqueado por PromptInjectionGuard
+                  </span>
+                )}
+
+                {turn.toolsExecuted && turn.toolsExecuted.length > 0 && (
+                  <div className="mb-1 flex flex-wrap gap-1">
+                    {turn.toolsExecuted.map((tool, i) => (
+                      <span
+                        key={`${tool.name}-${i}`}
+                        className="inline-flex items-center gap-1 text-[10px] font-mono metric-mono px-1.5 py-0.5 rounded bg-[#EEF5F1] text-[#0F291E] border border-[#CDE2D6]"
+                        title={JSON.stringify(tool.args)}
+                      >
+                        <Wrench className="w-2.5 h-2.5" />
+                        {tool.name} ({tool.durationMs}ms)
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div
+                  className={[
+                    'px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap',
+                    turn.role === 'user'
+                      ? 'bg-[#0F291E] text-white rounded-xl rounded-tr-xs'
+                      : 'bg-white border border-[#E8E6DF] text-[#141413] rounded-xl rounded-tl-xs',
+                  ].join(' ')}
+                >
+                  {turn.text}
+                </div>
+
+                {turn.role === 'assistant' && (turn.model || turn.latencyMs) && (
+                  <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono metric-mono text-[#8A8884]">
+                    {turn.model && <span>{turn.model}</span>}
+                    {turn.latencyMs !== undefined && (
+                      <>
+                        <span>·</span>
+                        <span>{(turn.latencyMs / 1000).toFixed(2)}s</span>
+                      </>
+                    )}
+                    {turn.tokens !== undefined && turn.tokens > 0 && (
+                      <>
+                        <span>·</span>
+                        <span>{turn.tokens} tok</span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+
+          {simLoading && (
+            <div className="mr-auto">
+              <StatusPill
+                status="ai_active"
+                label="Ejecutando agente y herramientas..."
+                pulse
+              />
+            </div>
+          )}
+          <div ref={simEndRef} />
+        </div>
+
+        <form
+          onSubmit={e => {
+            e.preventDefault();
+            void handleSendSimulation();
+          }}
+          className="p-3 bg-white border-t border-[#E8E6DF] flex items-center gap-2 shrink-0"
+        >
+          <input
+            type="text"
+            value={simInput}
+            onChange={e => setSimInput(e.target.value)}
+            placeholder="Escribe como un cliente real de WhatsApp..."
+            className="flex-1 h-9 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md text-[#141413] focus:outline-none focus:bg-white focus:border-[#0F291E]"
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            isLoading={simLoading}
+            disabled={!simInput.trim()}
+            rightIcon={<Send className="w-3.5 h-3.5" />}
+          >
+            Probar
+          </Button>
+        </form>
+      </aside>
     </div>
   );
 }

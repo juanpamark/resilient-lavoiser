@@ -315,6 +315,54 @@ export class ConversationService {
   }
 
   /**
+   * Appends a human operator / mobile app echo response (`role = 'human_agent'`)
+   * and updates `last_message_at`.
+   */
+  async processHumanAgentResponse(input: {
+    businessId: string;
+    conversationId: string;
+    content: string;
+    operatorId?: string;
+    externalMessageId?: string;
+  }): Promise<Message> {
+    const conversation = await this.repo.findConversationById(input.conversationId);
+    if (!conversation) {
+      throw new Error(`Conversation not found: ${input.conversationId}`);
+    }
+
+    if (input.externalMessageId) {
+      const existing = await this.repo.findMessageByExternalId(
+        input.businessId,
+        input.externalMessageId
+      );
+      if (existing) {
+        return existing;
+      }
+    }
+
+    const message = await this.repo.createMessage({
+      conversation_id: conversation.id,
+      business_id: input.businessId,
+      role: 'human_agent',
+      content_type: 'text',
+      content: input.content,
+      external_message_id: input.externalMessageId || null,
+      tool_calls: null,
+      tool_results: null,
+      channel_metadata: input.operatorId ? { operator_id: input.operatorId } : null,
+      input_tokens: null,
+      output_tokens: null,
+      model_used: null,
+    });
+
+    await this.repo.updateConversation(conversation.id, {
+      last_message_at: new Date().toISOString(),
+    });
+
+    return message;
+  }
+
+  /**
    * Applies an explicit state transition (handoff, operator assignment, release to bot, close)
    */
   async transitionState(

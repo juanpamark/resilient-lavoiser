@@ -1,5 +1,5 @@
 /**
- * Meta WhatsApp Cloud API v21.0 Webhook and Messaging Type Definitions
+ * Meta WhatsApp Cloud API v21.0 Webhook, Multimodal Media, and Coexistence Type Definitions
  */
 
 export interface WhatsAppMetadata {
@@ -20,9 +20,19 @@ export interface WhatsAppTextMessage {
   body: string;
 }
 
+export interface WhatsAppMediaObject {
+  id: string;
+  mime_type?: string;
+  sha256?: string;
+  caption?: string;
+  filename?: string;
+  voice?: boolean;
+}
+
 export interface WhatsAppInteractiveReply {
   id: string;
   title: string;
+  description?: string;
 }
 
 export interface WhatsAppInteractiveResponse {
@@ -35,14 +45,34 @@ export interface WhatsAppIncomingMessage {
   from: string; // Customer phone number
   id: string; // e.g. "wamid.HBgM..."
   timestamp: string;
-  type: 'text' | 'interactive' | 'image' | 'audio' | 'document' | 'unsupported';
+  type: 'text' | 'interactive' | 'button' | 'image' | 'audio' | 'document' | 'unsupported';
   text?: WhatsAppTextMessage;
   interactive?: WhatsAppInteractiveResponse;
+  button?: { text?: string; payload?: string };
+  image?: WhatsAppMediaObject;
+  audio?: WhatsAppMediaObject;
+  document?: WhatsAppMediaObject;
   errors?: Array<{
     code: number;
     title: string;
     message: string;
   }>;
+}
+
+/**
+ * Outbound message sent directly from the WhatsApp Business mobile app
+ * when Meta Cloud API Coexistence (`smb_message_echoes`) is enabled.
+ */
+export interface WhatsAppMessageEcho {
+  from: string; // Business phone number
+  to: string; // Customer phone number
+  id: string; // wamid
+  timestamp: string;
+  type: string;
+  text?: WhatsAppTextMessage;
+  image?: WhatsAppMediaObject;
+  audio?: WhatsAppMediaObject;
+  document?: WhatsAppMediaObject;
 }
 
 export interface WhatsAppStatus {
@@ -64,12 +94,13 @@ export interface WhatsAppValue {
   metadata: WhatsAppMetadata;
   contacts?: WhatsAppContact[];
   messages?: WhatsAppIncomingMessage[];
+  message_echoes?: WhatsAppMessageEcho[];
   statuses?: WhatsAppStatus[];
 }
 
 export interface WhatsAppChange {
   value: WhatsAppValue;
-  field: 'messages';
+  field: 'messages' | 'smb_message_echoes' | (string & {});
 }
 
 export interface WhatsAppEntry {
@@ -78,7 +109,7 @@ export interface WhatsAppEntry {
 }
 
 export interface WhatsAppWebhookPayload {
-  object: 'whatsapp_business_account';
+  object: 'whatsapp_business_account' | string;
   entry: WhatsAppEntry[];
 }
 
@@ -99,4 +130,11 @@ export interface WhatsAppInteractiveButton {
     id: string;
     title: string;
   };
+}
+
+export interface WhatsAppPhoneProfile {
+  id: string;
+  display_phone_number?: string;
+  verified_name?: string;
+  quality_rating?: string;
 }

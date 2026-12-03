@@ -2,7 +2,7 @@
  * @platform/tools - Tool System and Business Function Calling
  */
 
-export const TOOLS_LAYER_VERSION = '0.1.0';
+export const TOOLS_LAYER_VERSION = '0.2.0';
 
 // Types & Interfaces
 export * from './types/tool.interface.js';
@@ -21,3 +21,4 @@ export * from './definitions/catalog.tools.js';
 export * from './definitions/order.tools.js';
 export * from './definitions/handoff.tool.js';
 export * from './definitions/appointment.tools.js';
+export * from './definitions/knowledge.tool.js';

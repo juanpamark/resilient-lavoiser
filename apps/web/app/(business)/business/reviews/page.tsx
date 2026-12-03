@@ -1,568 +1,351 @@
 'use client';
 
 import * as React from 'react';
+import { Star, Sparkles, Send, Plus, X, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { StatusPill } from '@/components/ui/status-pill';
-import { Switch } from '@/components/ui/switch';
+import {
+  getGoogleReviewsAction,
+  createReviewAction,
+  generateAiReviewReplyAction,
+  publishReviewReplyAction,
+  type GoogleReview,
+  type ReviewMetrics,
+} from '@/lib/actions/review.actions';
 
-type ReviewFilter = 'all' | 'pending' | 'critical' | 'five_stars';
-type ResponseStrategyMode = 'diplomatic_whatsapp' | 'local_seo_boost' | 'warm_gratitude';
-type ReviewStatus = 'pending_reply' | 'published';
-
-interface SentimentTag {
-  label: string;
-  tone: 'positive' | 'negative' | 'neutral';
-}
-
-interface GoogleMapsReview {
-  id: string;
-  authorName: string;
-  authorInitials: string;
-  authorBadge: string;
-  rating: 1 | 2 | 3 | 4 | 5;
-  publishedRelativeTime: string;
-  visitModality: 'Domicilio' | 'Comedor en salón';
-  reviewText: string;
-  sentimentTags: SentimentTag[];
-  status: ReviewStatus;
-  selectedStrategy: ResponseStrategyMode;
-  draftReplies: Record<ResponseStrategyMode, string>;
-  seoKeywordsInjected: string[];
-  publishedAt?: string;
-}
-
-const INITIAL_REVIEWS: GoogleMapsReview[] = [
-  {
-    id: 'rev-301',
-    authorName: 'Camilo Andrés Vargas',
-    authorInitials: 'CV',
-    authorBadge: 'Local Guide · Nivel 6 · 48 reseñas',
-    rating: 2,
-    publishedRelativeTime: 'Hace 38 min',
-    visitModality: 'Domicilio',
-    reviewText:
-      'La carne de Santa Cruz siempre nos ha parecido deliciosa, pero hoy pedimos una Punta de Anca y un Baby Beef a domicilio un viernes por la noche y tardó casi una hora en llegar a Villa Luz. Las papas criollas llegaron frías.',
-    sentimentTags: [
-      { label: '⚠️ Queja: Demora en domicilio (60m)', tone: 'negative' },
-      { label: '⚠️ Queja: Temperatura guarnición', tone: 'negative' },
-      { label: '✓ Elogia: Sabor de los cortes', tone: 'positive' },
-    ],
-    status: 'pending_reply',
-    selectedStrategy: 'diplomatic_whatsapp',
-    seoKeywordsInjected: [
-      'Santa Cruz Parrilla',
-      'Punta de Anca madurada',
-      'domicilios en Engativá',
-    ],
-    draftReplies: {
-      diplomatic_whatsapp:
-        'Hola Camilo, te saluda Don Andrés, propietario de Santa Cruz Parrilla. Te ofrezco una disculpa sincera porque la espera de hoy hacia Villa Luz y la temperatura de las papas no representan el estándar de nuestra parrilla. Queremos reponerte esta experiencia personalmente en tu próximo pedido: por favor escríbenos directo a nuestra línea VIP de gerencia en WhatsApp (+57 314 289 4410) con tu número de orden para darte atención prioritaria.',
-      local_seo_boost:
-        'Hola Camilo, lamentamos la demora presentada en la ruta de domicilios en Engativá este viernes. En Santa Cruz Parrilla trabajamos cada día para que nuestra Punta de Anca madurada y Baby Beef al carbón lleguen en óptimas condiciones. Escríbenos por favor a nuestro WhatsApp directo (+57 314 289 4410) para compensarte en tu próxima orden.',
-      warm_gratitude:
-        'Camilo, muchas gracias por destacar el sabor de nuestra carne y por alertarnos sobre el tiempo de entrega de hoy. Ya reforzamos el empaque térmico de nuestras guarniciones. Por favor contáctanos en WhatsApp (+57 314 289 4410) para tener una atención especial contigo.',
-    },
-  },
-  {
-    id: 'rev-302',
-    authorName: 'María Fernanda Ospina',
-    authorInitials: 'MO',
-    authorBadge: 'Local Guide · Nivel 5 · 19 reseñas',
-    rating: 5,
-    publishedRelativeTime: 'Hace 2 horas',
-    visitModality: 'Comedor en salón',
-    reviewText:
-      '¡Increíble experiencia! Fuimos a celebrar el cumpleaños de mi papá. La Punta de Anca en término 3/4 estaba súper jugosa, el chorizo santarrosano delicioso y la jarra de sangría espectacular. Además pedimos por WhatsApp antes de llegar y todo fue rapidísimo.',
-    sentimentTags: [
-      { label: '✓ Elogia: Punta de Anca 3/4', tone: 'positive' },
-      { label: '✓ Elogia: Jarra de Sangría', tone: 'positive' },
-      { label: '✓ Elogia: Atención en cumpleaños', tone: 'positive' },
-    ],
-    status: 'pending_reply',
-    selectedStrategy: 'local_seo_boost',
-    seoKeywordsInjected: [
-      'mejor parrilla en Engativá',
-      'Punta de Anca al carbón',
-      'restaurante para cumpleaños en Bogotá',
-      'chorizo santarrosano artesanal',
-    ],
-    draftReplies: {
-      local_seo_boost:
-        '¡Qué alegría leer tu reseña, María Fernanda! Fue un honor celebrar el cumpleaños de tu papá con nosotros en Santa Cruz Parrilla. Nos enorgullece saber que disfrutaron nuestra Punta de Anca al carbón en término 3/4, el chorizo santarrosano artesanal y la sangría de la casa. Cuando busquen la mejor parrilla en Engativá y un restaurante para celebrar en familia en Bogotá, esta siempre será su casa. ¡Los esperamos pronto!',
-      diplomatic_whatsapp:
-        '¡Muchas gracias María Fernanda! Nos alegra enormemente haber hecho especial el cumpleaños de tu papá. Recuerda que por nuestra línea de WhatsApp puedes reservar tu mesa VIP cuando quieras regresar.',
-      warm_gratitude:
-        '¡Mil gracias por tus 5 estrellas, María Fernanda! Qué gusto saber que la Punta de Anca 3/4 y la sangría artesanal les encantaron a ti y a tu papá. ¡Los esperamos de vuelta muy pronto en Santa Cruz!',
-    },
-  },
-  {
-    id: 'rev-303',
-    authorName: 'Jorge Eliécer Salamanca',
-    authorInitials: 'JS',
-    authorBadge: '12 reseñas en Google',
-    rating: 5,
-    publishedRelativeTime: 'Ayer',
-    visitModality: 'Domicilio',
-    reviewText:
-      'Pedí por el WhatsApp del restaurante y me sorprendió lo rápido que me atendieron. El Churrasco Argentino llegó en el término medio exacto que pedí y muy bien empacado.',
-    sentimentTags: [
-      { label: '✓ Elogia: Bot de WhatsApp rápido', tone: 'positive' },
-      { label: '✓ Elogia: Churrasco Argentino 1/2', tone: 'positive' },
-    ],
-    status: 'published',
-    publishedAt: 'Publicado ayer a las 21:14',
-    selectedStrategy: 'local_seo_boost',
-    seoKeywordsInjected: [
-      'Churrasco Argentino en Bogotá',
-      'asados a domicilio en Engativá',
-      'Santa Cruz Parrilla',
-    ],
-    draftReplies: {
-      local_seo_boost:
-        '¡Muchas gracias por tu calificación de 5 estrellas, Jorge Eliécer! Nos alegra saber que nuestro canal de pedidos por WhatsApp te brindó una atención ágil y que disfrutaste tu Churrasco Argentino al carbón en término medio exacto. Gracias por elegir a Santa Cruz Parrilla para tus asados a domicilio en Engativá y Bogotá.',
-      diplomatic_whatsapp:
-        '¡Gracias Jorge Eliécer! Nuestro canal de WhatsApp está activo 24/7 para tus próximos pedidos.',
-      warm_gratitude:
-        '¡Qué buen comentario, Jorge Eliécer! Gracias por destacar la calidad de nuestro Churrasco Argentino y nuestro servicio a domicilio.',
-    },
-  },
-];
-
-function renderStars(rating: number): React.ReactNode {
-  return (
-    <div className="inline-flex items-center gap-0.5" aria-label={`${rating} de 5 estrellas`}>
-      {[1, 2, 3, 4, 5].map((star) => (
-        <svg
-          key={star}
-          className={[
-            'w-3.5 h-3.5',
-            star <= rating ? 'text-[#D97706] fill-[#D97706]' : 'text-[#D5D2C8] fill-[#E8E6DF]',
-          ].join(' ')}
-          viewBox="0 0 24 24"
-        >
-          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-        </svg>
-      ))}
-    </div>
-  );
-}
-
-export default function BusinessReviewsGuardianPage() {
-  const [reviews, setReviews] = React.useState<GoogleMapsReview[]>(INITIAL_REVIEWS);
-  const [filter, setFilter] = React.useState<ReviewFilter>('all');
-  const [autoPublishFiveStars, setAutoPublishFiveStars] = React.useState<boolean>(true);
+export default function BusinessReviewsPage() {
+  const [businessName, setBusinessName] = React.useState('');
+  const [reviews, setReviews] = React.useState<GoogleReview[]>([]);
+  const [metrics, setMetrics] = React.useState<ReviewMetrics | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [draftEdits, setDraftEdits] = React.useState<Record<string, string>>({});
+  const [generatingId, setGeneratingId] = React.useState<string | null>(null);
   const [publishingId, setPublishingId] = React.useState<string | null>(null);
 
-  const metrics = React.useMemo(() => {
-    const pendingCount = reviews.filter((r) => r.status === 'pending_reply').length;
-    const criticalCount = reviews.filter((r) => r.rating <= 3).length;
-    const fiveStarsCount = reviews.filter((r) => r.rating >= 4).length;
-    return {
-      total: reviews.length,
-      pendingCount,
-      criticalCount,
-      fiveStarsCount,
-    };
-  }, [reviews]);
+  // Add manual review form
+  const [showAddForm, setShowAddForm] = React.useState(false);
+  const [authorName, setAuthorName] = React.useState('');
+  const [rating, setRating] = React.useState('5');
+  const [reviewText, setReviewText] = React.useState('');
+  const [creating, setCreating] = React.useState(false);
 
-  const filteredReviews = React.useMemo(() => {
-    return reviews.filter((review) => {
-      if (filter === 'pending') return review.status === 'pending_reply';
-      if (filter === 'critical') return review.rating <= 3;
-      if (filter === 'five_stars') return review.rating >= 4;
-      return true;
+  const loadReviews = React.useCallback(async () => {
+    setLoading(true);
+    const res = await getGoogleReviewsAction();
+    if (res.success) {
+      setBusinessName(res.businessName || '');
+      setMetrics(res.metrics);
+      setReviews(res.reviews);
+      const map: Record<string, string> = {};
+      for (const r of res.reviews) {
+        map[r.id] = r.publishedReply || r.aiReply || '';
+      }
+      setDraftEdits(map);
+    }
+    setLoading(false);
+  }, []);
+
+  React.useEffect(() => {
+    void loadReviews();
+  }, [loadReviews]);
+
+  const handleCreateReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreating(true);
+    const res = await createReviewAction({
+      authorName,
+      rating: Number(rating),
+      reviewText,
     });
-  }, [reviews, filter]);
-
-  const handleSelectStrategy = (
-    reviewId: string,
-    strategy: ResponseStrategyMode
-  ) => {
-    setReviews((prev) =>
-      prev.map((rev) =>
-        rev.id === reviewId ? { ...rev, selectedStrategy: strategy } : rev
-      )
-    );
+    if (res.success) {
+      setAuthorName('');
+      setRating('5');
+      setReviewText('');
+      setShowAddForm(false);
+      await loadReviews();
+    }
+    setCreating(false);
   };
 
-  const handleEditDraftText = (reviewId: string, newText: string) => {
-    setReviews((prev) =>
-      prev.map((rev) => {
-        if (rev.id !== reviewId) return rev;
-        return {
-          ...rev,
-          draftReplies: {
-            ...rev.draftReplies,
-            [rev.selectedStrategy]: newText,
-          },
-        };
-      })
-    );
-  };
-
-  const handlePublishReply = (reviewId: string) => {
-    setPublishingId(reviewId);
-    window.setTimeout(() => {
-      const nowTime = new Date().toLocaleTimeString('es-CO', {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-
-      setReviews((prev) =>
-        prev.map((rev) =>
-          rev.id === reviewId
-            ? {
-                ...rev,
-                status: 'published',
-                publishedAt: `Publicado hoy a las ${nowTime} en Google Maps`,
-              }
-            : rev
+  const handleGenerateReply = async (review: GoogleReview) => {
+    setGeneratingId(review.id);
+    const res = await generateAiReviewReplyAction({
+      reviewId: review.id,
+      authorName: review.authorName,
+      rating: review.rating,
+      reviewText: review.reviewText,
+    });
+    if (res.success && res.aiReply) {
+      setDraftEdits(prev => ({ ...prev, [review.id]: res.aiReply }));
+      setReviews(prev =>
+        prev.map(r =>
+          r.id === review.id ? { ...r, aiReply: res.aiReply, status: 'draft' } : r
         )
       );
-      setPublishingId(null);
-    }, 650);
+    }
+    setGeneratingId(null);
+  };
+
+  const handlePublish = async (review: GoogleReview) => {
+    const text = (draftEdits[review.id] || '').trim();
+    if (!text) return;
+    setPublishingId(review.id);
+    const res = await publishReviewReplyAction(review.id, text);
+    if (res.success) {
+      await loadReviews();
+    }
+    setPublishingId(null);
   };
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#FAF8F5] overflow-hidden">
-      {/* =====================================================================
-          CABECERA DEL GUARDIÁN DE RESEÑAS + MÉTRICAS DE REPUTACIÓN Y SEO LOCAL
-      ===================================================================== */}
-      <header className="px-6 py-4 bg-white border-b border-[#E8E6DF] space-y-3.5 shrink-0">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-base font-semibold text-[#141413] tracking-[-0.02em]">
-                Guardián de Reseñas · Google Business Profile
-              </h1>
-              <StatusPill
-                status="ai_active"
-                label="Motor SEO + Contención Activo"
-                metric="4.8 ★"
-                pulse
-              />
+    <div className="max-w-5xl mx-auto p-6 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-[#141413]">
+            Reseñas y Reputación
+          </h1>
+          <p className="text-xs text-[#575653] mt-0.5">
+            Gestiona reseñas de clientes de {businessName || 'tu negocio'} y redacta respuestas asistidas con Gemini 4 Hydrogen.
+          </p>
+        </div>
+
+        <Button
+          variant="primary"
+          size="sm"
+          leftIcon={<Plus className="w-3.5 h-3.5" />}
+          onClick={() => setShowAddForm(v => !v)}
+        >
+          Registrar reseña
+        </Button>
+      </div>
+
+      {/* Metrics Strip */}
+      {metrics && (
+        <section className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+            <span className="text-xs text-[#575653]">Calificación promedio</span>
+            <div className="mt-1.5 flex items-center gap-2">
+              <span className="text-2xl font-semibold metric-mono text-[#141413]">
+                {metrics.totalReviews > 0 ? metrics.averageRating.toFixed(1) : '—'}
+              </span>
+              <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
             </div>
-            <p className="text-xs text-[#575653] mt-0.5">
-              Convierte reseñas de 5 estrellas en posicionamiento SEO local en
-              Google Maps y desvía quejas de 1-3 estrellas a tu WhatsApp privado.
+          </div>
+
+          <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+            <span className="text-xs text-[#575653]">Total de reseñas</span>
+            <p className="mt-1.5 text-2xl font-semibold metric-mono text-[#141413]">
+              {metrics.totalReviews}
             </p>
           </div>
 
-          {/* Switch de Piloto Automático para 5 Estrellas */}
-          <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-[#FAF8F5] border border-[#E8E6DF]">
-            <Switch
-              size="sm"
-              variant="emerald"
-              checked={autoPublishFiveStars}
-              onCheckedChange={setAutoPublishFiveStars}
-              label="Auto-publicar 5★ con SEO Local"
-              description="Las de 1-3★ siempre piden tu aprobación"
+          <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+            <span className="text-xs text-[#575653]">Tasa de respuesta</span>
+            <p className="mt-1.5 text-2xl font-semibold metric-mono text-[#065F46]">
+              {metrics.totalReviews > 0 ? `${metrics.responseRate}%` : '—'}
+            </p>
+          </div>
+        </section>
+      )}
+
+      {/* Add Manual Review Form */}
+      {showAddForm && (
+        <form
+          onSubmit={handleCreateReview}
+          className="rounded-xl border border-[#D5D2C8] bg-white p-5 space-y-3.5"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-[#141413]">
+              Registrar reseña recibida (Google Maps / encuesta)
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowAddForm(false)}
+              className="text-[#8A8884] hover:text-[#141413] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-3">
+            <input
+              type="text"
+              required
+              value={authorName}
+              onChange={e => setAuthorName(e.target.value)}
+              placeholder="Nombre del cliente"
+              className="h-9 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md"
             />
+            <select
+              value={rating}
+              onChange={e => setRating(e.target.value)}
+              className="h-9 px-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md"
+            >
+              <option value="5">5 estrellas</option>
+              <option value="4">4 estrellas</option>
+              <option value="3">3 estrellas</option>
+              <option value="2">2 estrellas</option>
+              <option value="1">1 estrella</option>
+            </select>
           </div>
+
+          <textarea
+            rows={3}
+            required
+            value={reviewText}
+            onChange={e => setReviewText(e.target.value)}
+            placeholder="Copia aquí el comentario del cliente..."
+            className="w-full p-3 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md"
+          />
+
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowAddForm(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={creating}>
+              Guardar reseña
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {/* Reviews List */}
+      {loading ? (
+        <div className="space-y-3 animate-pulse">
+          {[1, 2].map(i => (
+            <div key={i} className="h-36 rounded-xl bg-white border border-[#E8E6DF]" />
+          ))}
         </div>
-
-        {/* Barra de Filtros por Calificación + Indicadores Rápidos */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="inline-flex p-0.5 rounded-lg bg-[#F3F1EC] border border-[#E8E6DF] select-none">
-            {(
-              [
-                { id: 'all', label: 'Todas las reseñas', count: metrics.total },
-                {
-                  id: 'pending',
-                  label: 'Por responder',
-                  count: metrics.pendingCount,
-                },
-                {
-                  id: 'critical',
-                  label: '🛡️ Contención (1-3★)',
-                  count: metrics.criticalCount,
-                },
-                {
-                  id: 'five_stars',
-                  label: '📍 Impulso SEO (4-5★)',
-                  count: metrics.fiveStarsCount,
-                },
-              ] as const
-            ).map((tab) => {
-              const isSelected = filter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilter(tab.id)}
-                  className={[
-                    'h-7 px-3 rounded-md text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer',
-                    isSelected
-                      ? 'bg-white text-[#141413] shadow-2xs font-semibold'
-                      : 'text-[#575653] hover:text-[#141413]',
-                  ].join(' ')}
-                >
-                  <span>{tab.label}</span>
-                  <span className="font-mono metric-mono text-[10px] px-1.5 py-0.2 rounded bg-[#FAF8F5] border border-[#E8E6DF] text-[#575653]">
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
+      ) : reviews.length === 0 ? (
+        <div className="rounded-xl border border-[#E8E6DF] bg-white py-14 px-6 text-center space-y-3">
+          <Star className="w-8 h-8 text-[#8A8884] mx-auto" />
+          <div>
+            <h2 className="text-sm font-semibold text-[#141413]">
+              Sin reseñas registradas en este negocio
+            </h2>
+            <p className="text-xs text-[#575653] mt-1 max-w-md mx-auto">
+              Registra una reseña de Google Maps o de tus clientes para generar borradores empáticos con Gemini 4 Hydrogen y llevar historial real en Supabase.
+            </p>
           </div>
-
-          <div className="flex items-center gap-4 text-xs text-[#575653]">
-            <span>
-              Calificación mensual:{' '}
-              <strong className="font-mono metric-mono text-[#141413]">
-                4.8 ★ (142 reseñas)
-              </strong>
-            </span>
-            <span className="text-[#D5D2C8]">|</span>
-            <span>
-              Keywords SEO posicionadas:{' '}
-              <strong className="font-mono metric-mono text-[#065F46]">
-                +18 este mes
-              </strong>
-            </span>
-          </div>
+          <Button variant="outline" size="sm" onClick={() => setShowAddForm(true)}>
+            Registrar primera reseña
+          </Button>
         </div>
-      </header>
-
-      {/* =====================================================================
-          LISTA DE TARJETAS COMPARATIVAS "ESPEJO" (RESEÑA IZQ | IA DER)
-      ===================================================================== */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-5">
-        {filteredReviews.map((review) => {
-          const isCritical = review.rating <= 3;
-          const isPublished = review.status === 'published';
-          const activeDraft = review.draftReplies[review.selectedStrategy];
-
-          return (
+      ) : (
+        <div className="space-y-4">
+          {reviews.map(review => (
             <article
               key={review.id}
-              className={[
-                'rounded-lg bg-white border overflow-hidden transition-all grid grid-cols-1 lg:grid-cols-2',
-                isCritical && !isPublished
-                  ? 'border-[#D97706] shadow-[0_2px_10px_rgba(217,119,6,0.08)]'
-                  : 'border-[#D5D2C8] shadow-2xs',
-              ].join(' ')}
+              className="rounded-xl border border-[#E8E6DF] bg-white p-5 space-y-3.5"
             >
-              {/* ===============================================================
-                  LADO IZQUIERDO: RESEÑA PÚBLICA EN GOOGLE MAPS + SENTIMIENTO
-              =============================================================== */}
-              <div className="p-5 border-b lg:border-b-0 lg:border-r border-[#E8E6DF] flex flex-col justify-between space-y-4 bg-white">
-                <div className="space-y-3">
-                  {/* Cabecera del Autor y Estrellas */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className={[
-                          'h-9 w-9 rounded-full border flex items-center justify-center text-xs font-semibold shrink-0',
-                          isCritical
-                            ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
-                            : 'bg-[#F3F1EC] border-[#D5D2C8] text-[#141413]',
-                        ].join(' ')}
-                      >
-                        {review.authorInitials}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h2 className="text-sm font-semibold text-[#141413]">
-                            {review.authorName}
-                          </h2>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F3F1EC] text-[#575653] border border-[#E8E6DF]">
-                            {review.visitModality}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-[#8A8884]">
-                          {review.authorBadge}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col items-end gap-1 shrink-0">
-                      <div className="flex items-center gap-1.5">
-                        {renderStars(review.rating)}
-                        <span className="text-xs font-mono metric-mono font-bold text-[#141413]">
-                          {review.rating}.0
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-mono metric-mono text-[#8A8884]">
-                        {review.publishedRelativeTime}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Texto de la reseña del comensal */}
-                  <blockquote className="p-3.5 rounded-lg bg-[#FAF8F5] border border-[#E8E6DF] text-[13px] text-[#141413] leading-relaxed">
-                    “{review.reviewText}”
-                  </blockquote>
-                </div>
-
-                {/* Diagnóstico de Sentimiento Extraído por IA */}
-                <div className="pt-2 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A8884]">
-                      Lectura de Sentimiento IA
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-[#141413]">
+                      {review.authorName}
                     </span>
-                    {isCritical ? (
-                      <span className="text-[10px] font-mono metric-mono font-semibold text-[#92400E] bg-[#FFFBEB] px-2 py-0.5 rounded border border-[#FDE68A]">
-                        ⚡ Prioridad Alta: Desviar a WhatsApp privado
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-mono metric-mono font-semibold text-[#065F46] bg-[#ECFDF5] px-2 py-0.5 rounded border border-[#A7F3D0]">
-                        📍 Oportunidad de Indexación SEO Local
-                      </span>
-                    )}
+                    <div className="flex items-center gap-0.5">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <Star
+                          key={i}
+                          className={[
+                            'w-3.5 h-3.5',
+                            i < review.rating
+                              ? 'text-amber-500 fill-amber-500'
+                              : 'text-[#E8E6DF]',
+                          ].join(' ')}
+                        />
+                      ))}
+                    </div>
                   </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {review.sentimentTags.map((tag) => (
-                      <span
-                        key={tag.label}
-                        className={[
-                          'px-2 py-0.5 rounded text-[11px] font-medium border',
-                          tag.tone === 'negative'
-                            ? 'bg-[#FFF7ED] text-[#9A3412] border-[#FED7AA]'
-                            : 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]',
-                        ].join(' ')}
-                      >
-                        {tag.label}
-                      </span>
-                    ))}
-                  </div>
+                  <p className="text-[11px] text-[#8A8884] mt-0.5">
+                    {new Date(review.createdAt).toLocaleDateString('es-CO', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                  </p>
                 </div>
+
+                <StatusPill
+                  status={
+                    review.status === 'published'
+                      ? 'ai_active'
+                      : review.status === 'draft'
+                        ? 'neutral'
+                        : 'human_handoff'
+                  }
+                  label={
+                    review.status === 'published'
+                      ? 'Respondida'
+                      : review.status === 'draft'
+                        ? 'Borrador IA'
+                        : 'Pendiente'
+                  }
+                />
               </div>
 
-              {/* ===============================================================
-                  LADO DERECHO: RESPUESTA ESTRATÉGICA IA (ESPEJO)
-              =============================================================== */}
-              <div className="p-5 bg-[#FAF8F5]/70 flex flex-col justify-between space-y-3.5">
-                <div className="space-y-3">
-                  {/* Selector de Modo de Respuesta (Contención vs SEO Local) */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#575653]">
-                      Estrategia de Respuesta IA
-                    </span>
+              <p className="text-xs text-[#141413] leading-relaxed">
+                {review.reviewText}
+              </p>
 
-                    <div className="inline-flex p-0.5 rounded-md bg-[#E8E6DF]/70 border border-[#D5D2C8]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSelectStrategy(review.id, 'diplomatic_whatsapp')
-                        }
-                        className={[
-                          'h-6 px-2.5 rounded text-[11px] font-medium transition-all cursor-pointer',
-                          review.selectedStrategy === 'diplomatic_whatsapp'
-                            ? 'bg-[#141413] text-white font-semibold shadow-2xs'
-                            : 'text-[#575653] hover:text-[#141413]',
-                        ].join(' ')}
-                      >
-                        🛡️ Diplomacia + WhatsApp VIP
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSelectStrategy(review.id, 'local_seo_boost')
-                        }
-                        className={[
-                          'h-6 px-2.5 rounded text-[11px] font-medium transition-all cursor-pointer',
-                          review.selectedStrategy === 'local_seo_boost'
-                            ? 'bg-[#0F291E] text-white font-semibold shadow-2xs'
-                            : 'text-[#575653] hover:text-[#141413]',
-                        ].join(' ')}
-                      >
-                        📍 SEO Local Gastronómico
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSelectStrategy(review.id, 'warm_gratitude')
-                        }
-                        className={[
-                          'h-6 px-2.5 rounded text-[11px] font-medium transition-all cursor-pointer',
-                          review.selectedStrategy === 'warm_gratitude'
-                            ? 'bg-white text-[#141413] font-semibold shadow-2xs'
-                            : 'text-[#575653] hover:text-[#141413]',
-                        ].join(' ')}
-                      >
-                        🤝 Breve
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Editor de Respuesta Generada */}
-                  <textarea
-                    rows={4}
-                    disabled={isPublished}
-                    value={activeDraft}
-                    onChange={(e) =>
-                      handleEditDraftText(review.id, e.target.value)
-                    }
-                    className={[
-                      'w-full p-3 rounded-lg border text-xs leading-relaxed transition-colors resize-none',
-                      isPublished
-                        ? 'bg-[#F3F1EC] border-[#E8E6DF] text-[#575653]'
-                        : 'bg-white border-[#D5D2C8] text-[#141413] focus:outline-none focus:border-[#0F291E]',
-                    ].join(' ')}
-                  />
-
-                  {/* Píldoras de Keywords SEO Locales Inyectadas */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-mono metric-mono text-[#8A8884]">
-                      Keywords SEO inyectadas:
-                    </span>
-                    {review.seoKeywordsInjected.map((kw) => (
-                      <span
-                        key={kw}
-                        className="px-1.5 py-0.5 rounded bg-[#EEF5F1] border border-[#CDE2D6] text-[#0F291E] font-mono text-[10px] font-medium"
-                      >
-                        +{kw}
-                      </span>
-                    ))}
-                  </div>
+              <div className="pt-3 border-t border-[#E8E6DF] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[#575653]">
+                    Respuesta oficial
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    isLoading={generatingId === review.id}
+                    leftIcon={<Sparkles className="w-3 h-3" />}
+                    onClick={() => handleGenerateReply(review)}
+                  >
+                    Generar borrador con IA
+                  </Button>
                 </div>
 
-                {/* Pie de Acción: Publicar en 1 Clic en Google Maps */}
-                <div className="pt-2 border-t border-[#E8E6DF] flex items-center justify-between gap-3">
-                  {isPublished ? (
-                    <div className="flex items-center justify-between w-full">
-                      <StatusPill
-                        status="ai_active"
-                        label={
-                          review.publishedAt ??
-                          'Publicado en Google Business Profile'
-                        }
-                      />
-                      <span className="text-[11px] font-mono metric-mono text-[#8A8884]">
-                        Indexado en Maps ✓
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      <span className="text-[11px] text-[#575653]">
-                        {isCritical
-                          ? 'Incluye invitación directa a WhatsApp gerencial'
-                          : 'Optimizado para búsquedas en Engativá y Bogotá'}
-                      </span>
+                <textarea
+                  rows={3}
+                  value={draftEdits[review.id] || ''}
+                  onChange={e =>
+                    setDraftEdits(prev => ({
+                      ...prev,
+                      [review.id]: e.target.value,
+                    }))
+                  }
+                  placeholder="Genera una propuesta con IA o redacta tu respuesta..."
+                  className="w-full p-2.5 text-xs bg-[#FAF8F5] border border-[#D5D2C8] rounded-md text-[#141413] focus:bg-white focus:border-[#0F291E] focus:outline-none"
+                />
 
-                      <Button
-                        variant={isCritical ? 'amber' : 'primary'}
-                        size="sm"
-                        isLoading={publishingId === review.id}
-                        onClick={() => handlePublishReply(review.id)}
-                      >
-                        {isCritical
-                          ? 'Aprobar y Publicar Contención →'
-                          : 'Publicar Respuesta en Google Maps ✓'}
-                      </Button>
-                    </>
+                <div className="flex items-center justify-between">
+                  {review.status === 'published' ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[#065F46]">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Guardada como publicada
+                    </span>
+                  ) : (
+                    <span />
                   )}
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    isLoading={publishingId === review.id}
+                    disabled={!(draftEdits[review.id] || '').trim()}
+                    leftIcon={<Send className="w-3 h-3" />}
+                    onClick={() => handlePublish(review)}
+                  >
+                    Guardar respuesta final
+                  </Button>
                 </div>
               </div>
             </article>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

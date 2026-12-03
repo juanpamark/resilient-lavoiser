@@ -1,240 +1,333 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { requireTenantContext } from '../supabase/auth-context';
 import { createAdminClient } from '../supabase/admin';
-import { createClient } from '../supabase/server';
-import type { CustomJwtPayload } from '@platform/core';
+import { TokenCrypto, type IndustryType } from '@platform/core';
+import { WhatsAppClient } from '@platform/channels';
 
 export interface DashboardOrderItem {
   name: string;
   quantity: number;
   price: number;
+  notes?: string;
 }
 
 export interface DashboardOrder {
   id: string;
+  code: string;
   customerName: string;
   phone: string;
   items: DashboardOrderItem[];
+  subtotal: number;
   total: number;
   status: 'pending' | 'confirmed' | 'in_preparation' | 'delivered' | 'cancelled';
   deliveryAddress: string;
   time: string;
   paymentMethod: string;
   notes?: string;
-  createdAt?: string;
+  createdAt: string;
 }
 
-async function resolveAuthContext() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await (supabase.auth as any).getUser();
-
-  let businessId: string | null = null;
-  let isPlatformAdmin = false;
-
-  if (user) {
-    const { data: sessionData } = await (supabase.auth as any).getSession();
-    if (sessionData.session?.access_token) {
-      try {
-        const payloadBase64 = sessionData.session.access_token.split('.')[1];
-        if (payloadBase64) {
-          const decoded = JSON.parse(
-            Buffer.from(payloadBase64, 'base64').toString('utf-8')
-          ) as CustomJwtPayload;
-          businessId = decoded.business_id || null;
-          isPlatformAdmin = !!decoded.is_platform_admin;
-        }
-      } catch {
-        // Fallback
-      }
-    }
-
-    if (!businessId) {
-      const { data: membership } = await supabase
-        .from('memberships')
-        .select('business_id')
-        .eq('user_id', user.id)
-        .eq('is_active', true)
-        .maybeSingle();
-
-      if (membership?.business_id) {
-        businessId = membership.business_id;
-      }
-    }
-  }
-
-  if (!businessId) {
-    businessId = '00000000-0000-0000-0000-000000000001';
-  }
-
-  return { supabase, user, businessId, isPlatformAdmin };
+export interface DashboardAppointment {
+  id: string;
+  code: string;
+  serviceOrReason: string;
+  staffOrResource?: string | null;
+  partySize: number;
+  startsAt: string;
+  endsAt: string;
+  status: 'pending' | 'confirmed' | 'completed' | 'cancelled' | 'no_show';
+  customerName: string;
+  customerPhone: string;
+  notes?: string | null;
 }
 
-const SANTA_CRUZ_FALLBACK_ORDERS: DashboardOrder[] = [
-  {
-    id: 'ORD-SC-104',
-    customerName: 'Santiago Gómez',
-    phone: '+57 310 555 6677',
-    items: [
-      { name: 'Parrillada Especial Santa Cruz', quantity: 1, price: 75000 },
-      { name: 'Limonada de Coco Frappé', quantity: 2, price: 9500 },
-    ],
-    total: 94000,
-    status: 'in_preparation',
-    deliveryAddress: 'Vereda El Triunfo, Parcela 12',
-    time: 'Hace 12 min',
-    paymentMethod: 'Transferencia Nequi',
-    notes: 'Término de la carne tres cuartos, por favor.',
-  },
-  {
-    id: 'ORD-SC-103',
-    customerName: 'Carlos Ruiz',
-    phone: '+57 320 888 9900',
-    items: [
-      { name: 'Churrasco a la Brasa 350g', quantity: 1, price: 42000 },
-      { name: 'Jugo Natural en Fruta Fresca', quantity: 1, price: 7500 },
-    ],
-    total: 49500,
-    status: 'delivered',
-    deliveryAddress: 'Carrera 7 #72-41',
-    time: 'Hace 45 min',
-    paymentMethod: 'Contraentrega (Datáfono)',
-    notes: 'Entregar en portería.',
-  },
-  {
-    id: 'ORD-SC-102',
-    customerName: 'Mariana Duarte',
-    phone: '+57 301 222 3344',
-    items: [
-      { name: 'Bandeja Típica Santa Cruz', quantity: 2, price: 36000 },
-      { name: 'Limonada de Coco Frappé', quantity: 2, price: 9500 },
-    ],
-    total: 91000,
-    status: 'confirmed',
-    deliveryAddress: 'Sede Campestre (Reserva Mesa Familiar 4)',
-    time: 'Hace 1 hora',
-    paymentMethod: 'Efectivo al llegar',
-    notes: 'Celebración cumpleaños familiar.',
-  },
-];
-
-/**
- * Retrieve recent orders for the business.
- */
-export async function getOrdersAction(): Promise<{
+export async function getOperationsBoardAction(): Promise<{
   success: boolean;
-  data: DashboardOrder[];
+  businessId?: string;
+  businessName?: string;
+  industry?: IndustryType;
+  orders: DashboardOrder[];
+  appointments: DashboardAppointment[];
   error?: string;
 }> {
   try {
-    const { businessId } = await resolveAuthContext();
-    const admin = createAdminClient();
+    const ctx = await requireTenantContext();
 
-    const { data: dbOrders, error: orderError } = await admin
-      .from('orders')
-      .select(`
-        id,
-        business_id,
-        status,
-        subtotal,
-        total,
-        delivery_info,
-        notes,
-        created_at,
-        customers (
-          id,
-          display_name,
-          phone
-        ),
-        order_items (
-          id,
-          product_name,
-          quantity,
-          unit_price,
-          total_price
-        )
-      `)
-      .eq('business_id', businessId)
-      .order('created_at', { ascending: false })
-      .limit(30);
+    const [{ data: dbOrders, error: orderError }, { data: dbAppointments, error: aptError }] =
+      await Promise.all([
+        ctx.db
+          .from('orders')
+          .select(`
+            id,
+            business_id,
+            status,
+            subtotal,
+            total,
+            delivery_info,
+            notes,
+            created_at,
+            customers (
+              id,
+              display_name,
+              phone
+            ),
+            order_items (
+              id,
+              product_name,
+              quantity,
+              unit_price,
+              customizations
+            )
+          `)
+          .eq('business_id', ctx.businessId)
+          .order('created_at', { ascending: false })
+          .limit(60),
+        ctx.db
+          .from('appointments')
+          .select('*')
+          .eq('business_id', ctx.businessId)
+          .order('starts_at', { ascending: true })
+          .limit(60),
+      ]);
 
-    if (orderError || !dbOrders || dbOrders.length === 0) {
+    if (orderError) {
       return {
-        success: true,
-        data: SANTA_CRUZ_FALLBACK_ORDERS,
+        success: false,
+        orders: [],
+        appointments: [],
+        error: orderError.message,
       };
     }
 
-    const formatted: DashboardOrder[] = dbOrders.map((ord: any) => {
+    if (aptError) {
+      return {
+        success: false,
+        orders: [],
+        appointments: [],
+        error: aptError.message,
+      };
+    }
+
+    const orders: DashboardOrder[] = (dbOrders || []).map((ord: any) => {
       const customer = ord.customers as any;
-      const items = (ord.order_items || []).map((it: any) => ({
+      const items: DashboardOrderItem[] = (ord.order_items || []).map((it: any) => ({
         name: it.product_name,
-        quantity: it.quantity,
+        quantity: Number(it.quantity) || 1,
         price: Number(it.unit_price) || 0,
+        notes: it.customizations?.notes || undefined,
       }));
 
-      const delivery = ord.delivery_info || {};
+      const delivery = (ord.delivery_info as Record<string, any>) || {};
       const timeStr = ord.created_at
-        ? new Date(ord.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        : 'Reciente';
+        ? new Date(ord.created_at).toLocaleTimeString('es-CO', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '';
 
       return {
-        id: ord.id.startsWith('ORD-') ? ord.id : `ORD-${ord.id.slice(0, 6).toUpperCase()}`,
-        customerName: customer?.display_name || delivery?.customer_name || 'Comensal Santa Cruz',
-        phone: customer?.phone || delivery?.phone || '+57 300 000 0000',
+        id: ord.id,
+        code: `#${ord.id.slice(0, 6).toUpperCase()}`,
+        customerName:
+          customer?.display_name || delivery.customer_name || 'Cliente WhatsApp',
+        phone: customer?.phone || delivery.phone || '',
         items,
+        subtotal: Number(ord.subtotal) || 0,
         total: Number(ord.total) || 0,
         status: ord.status || 'pending',
-        deliveryAddress: delivery?.address || 'Consumo en Sede / Domicilio',
+        deliveryAddress: delivery.address || 'Por confirmar',
         time: timeStr,
-        paymentMethod: delivery?.payment_method || 'Pago acordado por WhatsApp',
+        paymentMethod: delivery.payment_method || 'Por confirmar',
         notes: ord.notes || undefined,
         createdAt: ord.created_at,
       };
     });
 
+    const appointments: DashboardAppointment[] = (dbAppointments || []).map((apt: any) => ({
+      id: apt.id,
+      code: `APT-${apt.id.slice(0, 5).toUpperCase()}`,
+      serviceOrReason: apt.service_or_reason,
+      staffOrResource: apt.staff_or_resource,
+      partySize: Number(apt.party_size) || 1,
+      startsAt: apt.starts_at,
+      endsAt: apt.ends_at,
+      status: apt.status || 'confirmed',
+      customerName: apt.customer_name,
+      customerPhone: apt.customer_phone,
+      notes: apt.notes,
+    }));
+
     return {
       success: true,
-      data: formatted.length > 0 ? formatted : SANTA_CRUZ_FALLBACK_ORDERS,
+      businessId: ctx.businessId,
+      businessName: ctx.businessName,
+      industry: ctx.industry,
+      orders,
+      appointments,
     };
   } catch (err: unknown) {
-    console.warn('[getOrdersAction] Warning:', err);
     return {
-      success: true,
-      data: SANTA_CRUZ_FALLBACK_ORDERS,
+      success: false,
+      orders: [],
+      appointments: [],
+      error: err instanceof Error ? err.message : 'Error cargando tablero operativo',
     };
   }
 }
 
-/**
- * Update order status (pending -> confirmed -> in_preparation -> delivered -> cancelled).
- */
+export async function getOrdersAction(): Promise<{
+  success: boolean;
+  data: DashboardOrder[];
+  error?: string;
+}> {
+  const res = await getOperationsBoardAction();
+  return {
+    success: res.success,
+    data: res.orders,
+    error: res.error,
+  };
+}
+
 export async function updateOrderStatusAction(
   orderId: string,
-  newStatus: 'pending' | 'confirmed' | 'in_preparation' | 'delivered' | 'cancelled'
+  newStatus: 'pending' | 'confirmed' | 'in_preparation' | 'delivered' | 'cancelled',
+  notifyCustomer = false
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const admin = createAdminClient();
-    const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId);
+    const ctx = await requireTenantContext();
 
-    if (isUUID) {
-      const { error } = await admin
-        .from('orders')
-        .update({ status: newStatus, updated_at: new Date().toISOString() })
-        .eq('id', orderId);
+    const { data: updatedOrder, error } = await ctx.db
+      .from('orders')
+      .update({ status: newStatus, updated_at: new Date().toISOString() })
+      .eq('id', orderId)
+      .eq('business_id', ctx.businessId)
+      .select('id, delivery_info, total')
+      .single();
 
-      if (error) {
-        return { success: false, error: error.message };
+    if (error) {
+      return { success: false, error: error.message };
+    }
+
+    if (notifyCustomer && updatedOrder) {
+      const phone = (updatedOrder.delivery_info as any)?.phone;
+      if (phone) {
+        try {
+          const admin = createAdminClient();
+          const { data: conn } = await admin
+            .from('channel_connections')
+            .select('channel_account_id, access_token_encrypted')
+            .eq('business_id', ctx.businessId)
+            .eq('channel_type', 'whatsapp')
+            .eq('is_active', true)
+            .maybeSingle();
+
+          if (conn?.channel_account_id && conn.access_token_encrypted) {
+            const statusLabels: Record<string, string> = {
+              confirmed: 'ha sido confirmado',
+              in_preparation: 'ya está en preparación',
+              delivered: 'fue despachado / entregado',
+              cancelled: 'ha sido cancelado',
+            };
+            const label = statusLabels[newStatus];
+            if (label) {
+              const wa = new WhatsAppClient();
+              await wa.sendTextMessage(
+                conn.channel_account_id,
+                phone,
+                `Hola, te informamos desde ${ctx.businessName} que tu pedido #${orderId
+                  .slice(0, 6)
+                  .toUpperCase()} ${label}.`,
+                TokenCrypto.decrypt(conn.access_token_encrypted)
+              );
+            }
+          }
+        } catch {
+          // Non-blocking notification
+        }
       }
     }
 
     revalidatePath('/business/orders');
     revalidatePath('/business/dashboard');
+    revalidatePath('/business', 'layout');
     return { success: true };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Error al actualizar pedido';
     return { success: false, error: message };
+  }
+}
+
+export async function updateAppointmentStatusAction(
+  appointmentId: string,
+  newStatus: 'pending' | 'confirmed' | 'completed' | 'cancelled' | 'no_show'
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const ctx = await requireTenantContext();
+
+    const { error } = await ctx.db
+      .from('appointments')
+      .update({ status: newStatus, updated_at: new Date().toISOString() })
+      .eq('id', appointmentId)
+      .eq('business_id', ctx.businessId);
+
+    if (error) return { success: false, error: error.message };
+
+    revalidatePath('/business/orders');
+    revalidatePath('/business/dashboard');
+    revalidatePath('/business', 'layout');
+    return { success: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Error actualizando reserva/cita',
+    };
+  }
+}
+
+export async function createManualAppointmentAction(input: {
+  serviceOrReason: string;
+  customerName: string;
+  customerPhone: string;
+  date: string;
+  time: string;
+  partySize?: number;
+  staffOrResource?: string;
+  notes?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const ctx = await requireTenantContext();
+
+    if (!input.customerName.trim() || !input.serviceOrReason.trim() || !input.date || !input.time) {
+      return { success: false, error: 'Completa nombre, servicio/motivo, fecha y hora.' };
+    }
+
+    const startsAt = new Date(`${input.date}T${input.time}:00-05:00`);
+    const endsAt = new Date(startsAt.getTime() + 60 * 60 * 1000);
+
+    const { error } = await ctx.db.from('appointments').insert({
+      business_id: ctx.businessId,
+      service_or_reason: input.serviceOrReason.trim(),
+      staff_or_resource: input.staffOrResource?.trim() || null,
+      party_size: Math.max(1, Number(input.partySize) || 1),
+      starts_at: startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
+      status: 'confirmed',
+      customer_name: input.customerName.trim(),
+      customer_phone: input.customerPhone.trim() || 'Sin teléfono',
+      notes: input.notes?.trim() || null,
+    });
+
+    if (error) return { success: false, error: error.message };
+
+    revalidatePath('/business/orders');
+    revalidatePath('/business/dashboard');
+    return { success: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Error registrando cita/reserva',
+    };
   }
 }

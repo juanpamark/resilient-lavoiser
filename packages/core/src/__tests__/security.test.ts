@@ -3,6 +3,7 @@ import {
   SlidingWindowRateLimiter,
   TokenQuotaManager,
   AuditLogger,
+  TokenCrypto,
 } from '../security/index.js';
 
 describe('SlidingWindowRateLimiter', () => {
@@ -120,5 +121,32 @@ describe('AuditLogger', () => {
 
     const all = logger.getAllLogs();
     expect(all).toHaveLength(2);
+  });
+});
+
+describe('TokenCrypto (AES-256-GCM)', () => {
+  const testSecret = 'agilizio-super-secret-master-key-for-tests-2026';
+
+  it('encrypts and decrypts a Meta access token losslessly', () => {
+    const rawToken = 'EAASWXV2WWPgBSsLkIZCuLihZAEirUJgg2hqFNijoAkYb5uxCQ7OY';
+    const encrypted = TokenCrypto.encrypt(rawToken, testSecret);
+
+    expect(encrypted).toMatch(/^enc:v1:/);
+    expect(encrypted).not.toContain(rawToken);
+
+    const decrypted = TokenCrypto.decrypt(encrypted, testSecret);
+    expect(decrypted).toBe(rawToken);
+  });
+
+  it('produces distinct ciphertexts due to random IV and detects tampering', () => {
+    const rawToken = 'EAAB_live_token_123456';
+    const enc1 = TokenCrypto.encrypt(rawToken, testSecret);
+    const enc2 = TokenCrypto.encrypt(rawToken, testSecret);
+
+    expect(enc1).not.toBe(enc2);
+
+    // Tamper with auth tag or ciphertext
+    const tampered = enc1.slice(0, -4) + 'AAAA';
+    expect(() => TokenCrypto.decrypt(tampered, testSecret)).toThrow();
   });
 });

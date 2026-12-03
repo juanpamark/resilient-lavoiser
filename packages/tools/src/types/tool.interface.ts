@@ -5,8 +5,12 @@ export interface ToolExecutionContext {
   conversationId: string;
   customerId?: string;
   channelType?: string;
-  // Database or repository service abstractions can be injected here
+  /** Supabase admin/tenant client injected by server runtime */
   dbClient?: unknown;
+  /** When true (e.g. Simulator), read from real DB but skip mutating orders/appointments/conversations */
+  dryRun?: boolean;
+  /** Semantic query embedder (`gemini-embedding-2` 768d) injected by AIOrchestrator */
+  embedQuery?: (query: string) => Promise<number[]>;
 }
 
 export interface ToolExecutionResult<T = unknown> {
@@ -21,5 +25,5 @@ export interface ToolDefinition<TArgs = any, TResult = any> {
   description: string;
   schema: z.ZodType<TArgs, any, any>;
   execute: (args: TArgs, context: ToolExecutionContext) => Promise<TResult>;
-  category?: 'business' | 'catalog' | 'order' | 'support' | 'appointment';
+  category?: 'business' | 'catalog' | 'order' | 'support' | 'appointment' | 'knowledge';
 }

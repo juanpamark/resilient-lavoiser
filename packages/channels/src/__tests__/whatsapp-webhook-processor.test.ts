@@ -369,4 +369,99 @@ describe('WhatsAppWebhookProcessor (End-to-End Ingestion Pipeline)', () => {
     const conv = await repo.findConversationById(result.conversationId!);
     expect(conv?.status).toBe('waiting_for_human');
   });
+
+  it('handles Meta WhatsApp Coexistence smb_message_echoes by recording human_agent reply and muting AI', async () => {
+    const aiResponderMock = vi.fn();
+    const processor = new WhatsAppWebhookProcessor({
+      router,
+      conversationService,
+      whatsappClient,
+      resolveCustomer: async () => ({ id: 'cust_coex' }),
+      aiResponder: aiResponderMock,
+    });
+
+    // 1. Business owner sends message directly from WhatsApp Business mobile app
+    const echoPayload = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: 'waba_test_1',
+          changes: [
+            {
+              field: 'smb_message_echoes',
+              value: {
+                messaging_product: 'whatsapp',
+                metadata: {
+                  display_phone_number: '1234567890',
+                  phone_number_id: phoneNumberId,
+                },
+                message_echoes: [
+                  {
+                    from: '1234567890',
+                    to: '573009998877',
+                    id: 'wamid.echo_mobile_01',
+                    timestamp: '1720000100',
+                    type: 'text',
+                    text: { body: 'Hola, soy el dueño, ya te confirmo tu pedido especial.' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const echoSig = WhatsAppSignatureValidator.generateSignature(echoPayload, appSecret);
+    const echoResult = await processor.process({
+      rawBody: echoPayload,
+      signatureHeader: echoSig,
+      appSecret,
+    });
+
+    expect(echoResult.success).toBe(true);
+    expect(echoResult.action).toBe('coexistence_human_echo');
+    expect(aiResponderMock).not.toHaveBeenCalled();
+
+    // 2. Subsequent customer reply is automatically silenced because conversation is now human_active
+    const customerFollowup = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: 'waba_test_1',
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                messaging_product: 'whatsapp',
+                metadata: {
+                  display_phone_number: '1234567890',
+                  phone_number_id: phoneNumberId,
+                },
+                messages: [
+                  {
+                    from: '573009998877',
+                    id: 'wamid.followup_after_echo',
+                    timestamp: '1720000110',
+                    type: 'text',
+                    text: { body: '¡Mil gracias, quedo atento!' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const followupSig = WhatsAppSignatureValidator.generateSignature(customerFollowup, appSecret);
+    const followupResult = await processor.process({
+      rawBody: customerFollowup,
+      signatureHeader: followupSig,
+      appSecret,
+    });
+
+    expect(followupResult.action).toBe('silenced_human_active');
+    expect(aiResponderMock).not.toHaveBeenCalled();
+  });
 });

@@ -1,26 +1,26 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { requireTenantContext } from '../supabase/auth-context';
+import { GeminiProvider } from '@platform/ai';
 
 export interface GoogleReview {
   id: string;
   authorName: string;
-  rating: number; // 1 to 5
+  rating: number;
   reviewText: string;
-  timeAgo: string;
-  publishedAt: string;
-  dishMentioned?: string;
+  source: 'google_maps' | 'manual';
   sentiment: 'positive' | 'neutral' | 'negative';
   aiReply: string;
   status: 'published' | 'draft' | 'pending';
-  publishedReply?: string;
+  publishedReply?: string | null;
+  createdAt: string;
 }
 
 export interface ReviewMetrics {
   averageRating: number;
   totalReviews: number;
-  responseRate: number; // percentage
-  avgResponseTimeHours: number;
+  responseRate: number;
   distribution: {
     fiveStars: number;
     fourStars: number;
@@ -30,176 +30,238 @@ export interface ReviewMetrics {
   };
 }
 
-let IN_MEMORY_REVIEWS: GoogleReview[] = [
-  {
-    id: 'rev_1',
-    authorName: 'Andrea Forero',
-    rating: 5,
-    reviewText:
-      '¡Espectacular el servicio y la comida! Pedimos la Parrillada Especial Santa Cruz y el corte de carne estaba suave y en su punto perfecto al carbón. Los niños disfrutaron mucho la zona verde campestre. ¡100% recomendado!',
-    timeAgo: 'Hace 3 horas',
-    publishedAt: new Date(Date.now() - 3 * 3600000).toISOString(),
-    dishMentioned: 'Parrillada Especial Santa Cruz',
-    sentiment: 'positive',
-    aiReply:
-      '¡Hola Andrea! Muchísimas gracias por tu visita y tus amables palabras. Nos alegra enormemente saber que disfrutaron nuestra Parrillada Especial y que los pequeños pasaron una gran tarde en nuestra sede campestre. ¡Esperamos darles la bienvenida de nuevo muy pronto en Restaurante Santa Cruz!',
-    status: 'published',
-    publishedReply:
-      '¡Hola Andrea! Muchísimas gracias por tu visita y tus amables palabras. Nos alegra enormemente saber que disfrutaron nuestra Parrillada Especial y que los pequeños pasaron una gran tarde en nuestra sede campestre. ¡Esperamos darles la bienvenida de nuevo muy pronto en Restaurante Santa Cruz!',
-  },
-  {
-    id: 'rev_2',
-    authorName: 'Camilo Morales',
-    rating: 5,
-    reviewText:
-      'La mejor carne a la brasa que he probado en la zona. El churrasco 350g con chimichurri casero es insuperable y la limonada de coco frappé muy refrescante. Atención rápida a pesar de estar lleno el domingo.',
-    timeAgo: 'Hace 6 horas',
-    publishedAt: new Date(Date.now() - 6 * 3600000).toISOString(),
-    dishMentioned: 'Churrasco a la Brasa 350g',
-    sentiment: 'positive',
-    aiReply:
-      '¡Hola Camilo! Qué alegría leer tu reseña. El Churrasco a la brasa con nuestro chimichurri artesanal es una de las grandes insignias de la casa. Nos llena de orgullo saber que recibiste una atención ágil. ¡Será un placer tenerte de vuelta en tu próxima visita campestre!',
-    status: 'draft',
-  },
-  {
-    id: 'rev_3',
-    authorName: 'Jorge Peñuela',
-    rating: 2,
-    reviewText:
-      'El sabor de la comida estuvo bueno, pero el domingo tardaron más de 45 minutos en traernos la cuenta y las bebidas llegaron cuando ya habíamos terminado la carne. Deben mejorar la coordinación en horas pico.',
-    timeAgo: 'Ayer',
-    publishedAt: new Date(Date.now() - 24 * 3600000).toISOString(),
-    sentiment: 'negative',
-    aiReply:
-      'Hola Jorge, lamentamos profundamente el inconveniente con los tiempos de servicio en las bebidas y la cuenta durante tu visita del domingo. En Restaurante Santa Cruz nos esforzamos por brindar una experiencia impecable y tus observaciones ya fueron compartidas con nuestro equipo de servicio para corregir estos cuellos de botella. Por favor contáctanos directamente a nuestro WhatsApp oficial (+57 300 123 4567) para atenderte de forma personalizada y ofrecerte una mejor experiencia.',
-    status: 'pending',
-  },
-  {
-    id: 'rev_4',
-    authorName: 'Marcela Vivas',
-    rating: 5,
-    reviewText:
-      'Celebramos el grado de mi hijo en el salón campestre y todo salió perfecto. Los fríjoles de la bandeja típica y el chicharrón crocante estaban deliciosos. El parqueadero amplio facilitó mucho la llegada de los invitados.',
-    timeAgo: 'Hace 2 días',
-    publishedAt: new Date(Date.now() - 48 * 3600000).toISOString(),
-    dishMentioned: 'Bandeja Típica Santa Cruz',
-    sentiment: 'positive',
-    aiReply:
-      '¡Mil felicitaciones a tu hijo por su grado, Marcela! Nos sentimos honrados de haber sido el escenario de una fecha tan especial para tu familia. Transmitiremos tus elogios a nuestro equipo de cocina por la sazón de la bandeja típica. ¡Un saludo fraternal de parte de toda la familia Santa Cruz!',
-    status: 'published',
-    publishedReply:
-      '¡Mil felicitaciones a tu hijo por su grado, Marcela! Nos sentimos honrados de haber sido el escenario de una fecha tan especial para tu familia. Transmitiremos tus elogios a nuestro equipo de cocina por la sazón de la bandeja típica. ¡Un saludo fraternal de parte de toda la familia Santa Cruz!',
-  },
-];
-
-/**
- * Fetch reviews and reputation KPIs for Google Business Profile.
- */
 export async function getGoogleReviewsAction(): Promise<{
   success: boolean;
+  businessName?: string;
   metrics: ReviewMetrics;
   reviews: GoogleReview[];
+  error?: string;
 }> {
-  const metrics: ReviewMetrics = {
-    averageRating: 4.8,
-    totalReviews: 184,
-    responseRate: 96.2,
-    avgResponseTimeHours: 1.4,
+  const emptyMetrics: ReviewMetrics = {
+    averageRating: 0,
+    totalReviews: 0,
+    responseRate: 0,
     distribution: {
-      fiveStars: 152,
-      fourStars: 22,
-      threeStars: 6,
-      twoStars: 3,
-      oneStar: 1,
+      fiveStars: 0,
+      fourStars: 0,
+      threeStars: 0,
+      twoStars: 0,
+      oneStar: 0,
     },
   };
 
-  return {
-    success: true,
-    metrics,
-    reviews: IN_MEMORY_REVIEWS,
-  };
+  try {
+    const ctx = await requireTenantContext();
+
+    const { data: rows, error } = await ctx.db
+      .from('reviews')
+      .select('*')
+      .eq('business_id', ctx.businessId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (error) {
+      return {
+        success: false,
+        businessName: ctx.businessName,
+        metrics: emptyMetrics,
+        reviews: [],
+        error: error.message,
+      };
+    }
+
+    const list = rows || [];
+    if (list.length === 0) {
+      return {
+        success: true,
+        businessName: ctx.businessName,
+        metrics: emptyMetrics,
+        reviews: [],
+      };
+    }
+
+    const totalReviews = list.length;
+    const sumRatings = list.reduce((acc, r) => acc + Number(r.rating || 5), 0);
+    const publishedCount = list.filter(r => r.status === 'published').length;
+
+    const metrics: ReviewMetrics = {
+      averageRating: Number((sumRatings / totalReviews).toFixed(1)),
+      totalReviews,
+      responseRate: Number(((publishedCount / totalReviews) * 100).toFixed(1)),
+      distribution: {
+        fiveStars: list.filter(r => r.rating === 5).length,
+        fourStars: list.filter(r => r.rating === 4).length,
+        threeStars: list.filter(r => r.rating === 3).length,
+        twoStars: list.filter(r => r.rating === 2).length,
+        oneStar: list.filter(r => r.rating === 1).length,
+      },
+    };
+
+    const reviews: GoogleReview[] = list.map(r => ({
+      id: r.id,
+      authorName: r.author_name,
+      rating: r.rating,
+      reviewText: r.review_text,
+      source: r.source,
+      sentiment: r.sentiment,
+      aiReply: r.ai_draft_reply || '',
+      status: r.status,
+      publishedReply: r.published_reply,
+      createdAt: r.created_at,
+    }));
+
+    return {
+      success: true,
+      businessName: ctx.businessName,
+      metrics,
+      reviews,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      metrics: emptyMetrics,
+      reviews: [],
+      error: err instanceof Error ? err.message : 'Error cargando reseñas',
+    };
+  }
 }
 
-/**
- * Generate intelligent AI response using Gemini API or high-quality domain fallback.
- */
+export async function createReviewAction(input: {
+  authorName: string;
+  rating: number;
+  reviewText: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const ctx = await requireTenantContext();
+    const rating = Math.min(5, Math.max(1, Math.round(Number(input.rating) || 5)));
+    const sentiment =
+      rating >= 4 ? 'positive' : rating === 3 ? 'neutral' : 'negative';
+
+    if (!input.authorName.trim() || !input.reviewText.trim()) {
+      return { success: false, error: 'Autor y comentario son obligatorios.' };
+    }
+
+    const { error } = await ctx.db.from('reviews').insert({
+      business_id: ctx.businessId,
+      source: 'manual',
+      author_name: input.authorName.trim(),
+      rating,
+      review_text: input.reviewText.trim(),
+      sentiment,
+      status: 'pending',
+    });
+
+    if (error) return { success: false, error: error.message };
+
+    revalidatePath('/business/reviews');
+    return { success: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Error registrando reseña',
+    };
+  }
+}
+
 export async function generateAiReviewReplyAction(input: {
   reviewId: string;
   authorName: string;
   rating: number;
   reviewText: string;
-  dishMentioned?: string;
-}): Promise<{ success: boolean; aiReply: string }> {
-  const { authorName, rating, reviewText, dishMentioned } = input;
-  const apiKey = process.env.GEMINI_API_KEY;
+}): Promise<{ success: boolean; aiReply: string; error?: string }> {
+  try {
+    const ctx = await requireTenantContext();
 
-  if (apiKey) {
-    try {
-      const prompt = `Eres el Gerente de Hospitalidad y Reputación de "Restaurante Santa Cruz" (especialistas en carnes a la brasa, cortes madurados y comida típica colombiana en sede campestre).
-Redacta una respuesta oficial de Google Maps para la siguiente reseña:
-- Autor: ${authorName}
-- Calificación: ${rating} estrellas sobre 5
-- Comentario: "${reviewText}"
-${dishMentioned ? `- Plato mencionado: ${dishMentioned}` : ''}
-
-DIRECTRICES:
-1. Si la calificación es de 4 o 5 estrellas: Agradece con calidez, elogia la elección del plato, destaca la sede campestre e invita a regresar.
-2. Si la calificación es de 1 a 3 estrellas: Sé empático, pide disculpas sin confrontar, asegura que se tomarán medidas operativas y canaliza el caso al WhatsApp de gerencia (+57 300 123 4567) para brindar una solución personalizada.
-3. Máximo 70 palabras. Tono profesional, cálido y representativo de la gastronomía colombiana.`;
-
-      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-        }),
-      });
-
-      if (res.ok) {
-        const json = await res.json();
-        const reply = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (reply) {
-          IN_MEMORY_REVIEWS = IN_MEMORY_REVIEWS.map((r) =>
-            r.id === input.reviewId ? { ...r, aiReply: reply, status: 'draft' } : r
-          );
-          revalidatePath('/business/reviews');
-          return { success: true, aiReply: reply };
-        }
-      }
-    } catch (err) {
-      console.warn('[generateAiReviewReplyAction] Fallback used:', err);
+    if (!process.env.GEMINI_API_KEY) {
+      return {
+        success: false,
+        aiReply: '',
+        error: 'GEMINI_API_KEY no configurada en el servidor.',
+      };
     }
-  }
 
-  // Domain fallback with high fidelity
-  let fallbackReply = '';
-  if (rating >= 4) {
-    fallbackReply = `¡Hola ${authorName}! Te agradecemos de corazón por compartir tu opinión. Nos llena de orgullo que hayas disfrutado de nuestra gastronomía y la atmósfera campestre de Restaurante Santa Cruz. ¡Te esperamos pronto con la brasa lista!`;
-  } else {
-    fallbackReply = `Hola ${authorName}, agradecemos tus comentarios sinceros. En Restaurante Santa Cruz nos tomamos muy en serio cada detalle de tu experiencia. Te invitamos a comunicarte a nuestro WhatsApp (+57 300 123 4567) para atender tu caso puntualmente y asegurarte una mejor visita.`;
-  }
+    const provider = new GeminiProvider({
+      apiKey: process.env.GEMINI_API_KEY,
+      defaultModel: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+    });
 
-  IN_MEMORY_REVIEWS = IN_MEMORY_REVIEWS.map((r) =>
-    r.id === input.reviewId ? { ...r, aiReply: fallbackReply, status: 'draft' } : r
-  );
-  revalidatePath('/business/reviews');
-  return { success: true, aiReply: fallbackReply };
+    const response = await provider.generate({
+      model: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+      systemInstruction: `Eres el responsable de atención al cliente y reputación de "${ctx.businessName}". Redacta respuestas breves (máximo 65 palabras), cálidas, empáticas y profesionales en español para reseñas de clientes. Si la calificación es menor o igual a 3 estrellas, ofrece disculpas sinceras sin confrontar e invita a escribir por nuestro canal oficial de atención para darle seguimiento directo.`,
+      messages: [
+        {
+          role: 'user',
+          parts: [
+            {
+              type: 'text',
+              text: `Autor: ${input.authorName}\nCalificación: ${input.rating}/5\nReseña: "${input.reviewText}"\n\nEscribe únicamente el texto de la respuesta pública:`,
+            },
+          ],
+        },
+      ],
+      config: {
+        thinkingLevel: 'low',
+        maxOutputTokens: 8192,
+      },
+    });
+
+    const reply = (response.text || '').trim();
+    if (!reply) {
+      return { success: false, aiReply: '', error: 'El modelo no generó respuesta.' };
+    }
+
+    await ctx.db
+      .from('reviews')
+      .update({
+        ai_draft_reply: reply,
+        status: 'draft',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', input.reviewId)
+      .eq('business_id', ctx.businessId);
+
+    revalidatePath('/business/reviews');
+    return { success: true, aiReply: reply };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      aiReply: '',
+      error: err instanceof Error ? err.message : 'Error generando borrador con IA',
+    };
+  }
 }
 
-/**
- * Publish review reply to Google Business Profile.
- */
 export async function publishReviewReplyAction(
   reviewId: string,
   replyText: string
-): Promise<{ success: boolean }> {
-  IN_MEMORY_REVIEWS = IN_MEMORY_REVIEWS.map((r) =>
-    r.id === reviewId ? { ...r, publishedReply: replyText, status: 'published' } : r
-  );
-  revalidatePath('/business/reviews');
-  return { success: true };
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const ctx = await requireTenantContext();
+    const clean = replyText.trim();
+    if (!clean) {
+      return { success: false, error: 'La respuesta no puede estar vacía.' };
+    }
+
+    const { error } = await ctx.db
+      .from('reviews')
+      .update({
+        published_reply: clean,
+        ai_draft_reply: clean,
+        status: 'published',
+        published_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', reviewId)
+      .eq('business_id', ctx.businessId);
+
+    if (error) return { success: false, error: error.message };
+
+    revalidatePath('/business/reviews');
+    return { success: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Error guardando respuesta',
+    };
+  }
 }

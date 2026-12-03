@@ -1,134 +1,139 @@
 import React from 'react';
-import {
-  Cpu,
-  BarChart3,
-  TrendingDown,
-  Sparkles,
-  Zap,
-} from 'lucide-react';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { getPlatformOverviewAction } from '@/lib/actions/platform.actions';
 
-export default function PlatformUsagePage() {
-  const usageStats = [
-    {
-      title: 'Tokens Totales (Este Mes)',
-      value: '485,620',
-      subtext: 'Input: 360K • Output: 125.6K',
-      badge: 'Gemini 2.5 Flash',
-    },
-    {
-      title: 'Costo Estimado de API',
-      value: '$0.038 USD',
-      subtext: 'Aprox. $152 COP',
-      badge: 'Altamente Eficiente',
-    },
-    {
-      title: 'Llamadas a Herramientas (Tools)',
-      value: '1,120',
-      subtext: 'search_products, create_order',
-      badge: 'Function Calling',
-    },
-    {
-      title: 'Latencia Promedio P95',
-      value: '840 ms',
-      subtext: 'Turno completo con Tool',
-      badge: 'Tiempo Real',
-    },
-  ];
+export const dynamic = 'force-dynamic';
 
-  const tenantBreakdown = [
-    {
-      name: 'Restaurante Gourmet La Casona',
-      inputTokens: 245000,
-      outputTokens: 82000,
-      totalTokens: 327000,
-      toolExecutions: 810,
-      estimatedCost: '$0.026 USD',
-    },
-    {
-      name: 'Clínica Odontológica Sonrisas',
-      inputTokens: 115000,
-      outputTokens: 43600,
-      totalTokens: 158620,
-      toolExecutions: 310,
-      estimatedCost: '$0.012 USD',
-    },
-  ];
+export default async function PlatformUsagePage() {
+  const res = await getPlatformOverviewAction();
+
+  if (!res.success || !res.data) {
+    return (
+      <div className="max-w-5xl mx-auto p-6">
+        <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-xs text-red-800">
+          {res.error || 'Error cargando consumo de IA.'}
+        </div>
+      </div>
+    );
+  }
+
+  const { kpis, usageByModel, businesses } = res.data;
 
   return (
-    <div className="p-8 space-y-8 max-w-7xl mx-auto w-full">
+    <div className="max-w-6xl mx-auto p-6 space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-          Consumo de Inteligencia Artificial & Observabilidad
-        </h2>
-        <p className="text-sm text-slate-500 mt-1">
-          Métricas consolidadas de consumo de tokens y llamadas a herramientas por cada inquilino.
+        <h1 className="text-xl font-semibold tracking-tight text-[#141413]">
+          Consumo de IA y Cuotas de Tokens
+        </h1>
+        <p className="text-xs text-[#575653] mt-0.5">
+          Telemetría real del mes en curso desde `ai_usage_logs` (Gemini 4 Hydrogen y Flash-Lite).
         </p>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-        {usageStats.map((item, idx) => (
-          <Card key={idx}>
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                  {item.title}
-                </span>
-                <Badge variant="purple">{item.badge}</Badge>
-              </div>
-              <div className="mt-4">
-                <div className="text-2xl font-bold text-slate-900">{item.value}</div>
-                <div className="text-xs text-slate-500 mt-1">{item.subtext}</div>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      {/* Breakdown Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Desglose de Consumo por Inquilino</CardTitle>
-        </CardHeader>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-100 text-xs uppercase">
-              <tr>
-                <th className="px-6 py-3.5">Inquilino (Business)</th>
-                <th className="px-6 py-3.5">Tokens Entrada (Prompt)</th>
-                <th className="px-6 py-3.5">Tokens Salida (Respuestas)</th>
-                <th className="px-6 py-3.5">Total Tokens</th>
-                <th className="px-6 py-3.5">Tools Ejecutadas</th>
-                <th className="px-6 py-3.5 text-right">Costo Estimado</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
-              {tenantBreakdown.map((t, idx) => (
-                <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="px-6 py-4 font-semibold text-slate-900">{t.name}</td>
-                  <td className="px-6 py-4 font-mono text-xs text-slate-600">
-                    {t.inputTokens.toLocaleString()}
-                  </td>
-                  <td className="px-6 py-4 font-mono text-xs text-slate-600">
-                    {t.outputTokens.toLocaleString()}
-                  </td>
-                  <td className="px-6 py-4 font-mono text-xs font-bold text-slate-900">
-                    {t.totalTokens.toLocaleString()}
-                  </td>
-                  <td className="px-6 py-4 text-xs font-medium text-blue-700">
-                    {t.toolExecutions} llamadas
-                  </td>
-                  <td className="px-6 py-4 font-semibold text-slate-900 text-right">
-                    {t.estimatedCost}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+          <span className="text-xs text-[#575653]">Tokens totales del mes</span>
+          <p className="mt-2 text-2xl font-semibold metric-mono text-[#141413]">
+            {kpis.monthlyTokensUsed.toLocaleString('es-CO')}
+          </p>
         </div>
-      </Card>
+
+        <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+          <span className="text-xs text-[#575653]">Costo acumulado IA (USD)</span>
+          <p className="mt-2 text-2xl font-semibold metric-mono text-[#141413]">
+            ${kpis.monthlyAiCostUsd.toFixed(4)}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[#E8E6DF] bg-white p-4">
+          <span className="text-xs text-[#575653]">Modelos activos</span>
+          <p className="mt-2 text-2xl font-semibold metric-mono text-[#141413]">
+            {usageByModel.length}
+          </p>
+        </div>
+      </section>
+
+      {/* Breakdown by Model */}
+      <section className="rounded-xl border border-[#E8E6DF] bg-white p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-[#141413]">Consumo por modelo</h2>
+        {usageByModel.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#E8E6DF] text-[11px] text-[#575653]">
+                  <th className="py-2">Modelo</th>
+                  <th className="py-2 text-right">Solicitudes</th>
+                  <th className="py-2 text-right">Tokens</th>
+                  <th className="py-2 text-right">Latencia media</th>
+                  <th className="py-2 text-right">Costo USD</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E8E6DF]">
+                {usageByModel.map(m => (
+                  <tr key={m.model}>
+                    <td className="py-2.5 font-mono text-[#141413]">{m.model}</td>
+                    <td className="py-2.5 text-right font-mono metric-mono">
+                      {m.requests}
+                    </td>
+                    <td className="py-2.5 text-right font-mono metric-mono">
+                      {m.tokens.toLocaleString('es-CO')}
+                    </td>
+                    <td className="py-2.5 text-right font-mono metric-mono text-[#575653]">
+                      {m.avgLatencyMs}ms
+                    </td>
+                    <td className="py-2.5 text-right font-mono metric-mono font-semibold">
+                      ${m.costUsd.toFixed(4)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-[#8A8884] py-4">
+            Aún no hay consumo registrado este mes en `ai_usage_logs`.
+          </p>
+        )}
+      </section>
+
+      {/* Quota by Business */}
+      <section className="rounded-xl border border-[#E8E6DF] bg-white p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-[#141413]">
+          Uso de cuota por negocio
+        </h2>
+        <div className="divide-y divide-[#E8E6DF]">
+          {businesses.map(b => {
+            const pct = Math.min(
+              100,
+              b.monthlyTokenLimit > 0
+                ? Math.round((b.monthlyTokensUsed / b.monthlyTokenLimit) * 100)
+                : 0
+            );
+            return (
+              <div key={b.id} className="py-3 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#141413]">
+                    {b.name}{' '}
+                    <span className="text-[#8A8884] font-normal">({b.planTier})</span>
+                  </span>
+                  <span className="font-mono metric-mono text-[#575653]">
+                    {b.monthlyTokensUsed.toLocaleString('es-CO')} /{' '}
+                    {b.monthlyTokenLimit.toLocaleString('es-CO')} tok ({pct}%)
+                  </span>
+                </div>
+                <div className="w-full h-1.5 bg-[#F3F1EC] rounded-full overflow-hidden">
+                  <div
+                    className={[
+                      'h-full rounded-full',
+                      pct >= 85 ? 'bg-amber-500' : 'bg-[#0F291E]',
+                    ].join(' ')}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
